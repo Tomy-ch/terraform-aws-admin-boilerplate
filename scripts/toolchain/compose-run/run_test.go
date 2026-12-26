@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"scripts/lib/testenv"
 	"scripts/lib/toolrun"
 	"scripts/lib/xerrors"
 )
@@ -175,7 +176,7 @@ func Test_runService_exec(t *testing.T) {
 		d := newDeps(t, &fakeDocker{}, &fakeClock{t: time.Now()})
 		d.cacheDir = func() (string, error) { return root, nil }
 		d.execTool = func(_, env []string) error {
-			return syscall.Exec("/bin/sh", []string{"sh", "-c", "echo ready; read -r _"}, env)
+			return syscall.Exec("/bin/sh", []string{"sh", "-c", "echo ready; read -r _ || :"}, env)
 		}
 		_, err := run(context.Background(), []string{"run", "go_tool_runner"}, d)
 		require.NoError(t, err)
@@ -188,7 +189,7 @@ func Test_runService_exec(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^Test_runService_exec$")
-	child.Env = append(os.Environ(), "COMPOSE_RUN_TEST_ROOT="+cache)
+	child.Env = append(os.Environ(), "COMPOSE_RUN_TEST_ROOT="+cache, "TMPDIR="+t.TempDir())
 	stdin, err := child.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := child.StdoutPipe()
@@ -201,7 +202,7 @@ func Test_runService_exec(t *testing.T) {
 	assert.False(t, lockFree(t, use), "置き換えた後の process が錠を持っていないと、道具の途中で prune が消しうる")
 
 	require.NoError(t, stdin.Close())
-	_ = child.Wait()
+	require.NoError(t, child.Wait())
 	assert.True(t, freeSoon(t, use), "道具が終われば外れる")
 }
 
@@ -315,6 +316,16 @@ func Test_runCheckBuild(t *testing.T) {
 		assert.Equal(t, 17, code)
 	})
 
+	t.Run("secret を宣言した service の組み立てには、token の値を渡す", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+
+		_, err := run(context.Background(), []string{"check-build", "-target", "go_tools", "-tag", "t", "go_tool_runner"}, newDeps(t, f, &fakeClock{}))
+
+		require.NoError(t, err)
+		assert.Contains(t, strings.Join(f.envs[stepBuild], "\n"), "GITHUB_TOKEN=")
+	})
+
 	t.Run("service が別の段を組むなら、組まずに落とす", func(t *testing.T) {
 		t.Parallel()
 		f := &fakeDocker{}
@@ -402,6 +413,17 @@ func Test_ensureImage(t *testing.T) {
 		d := newDeps(t, f, &fakeClock{})
 		return d, resolved(t, d), testStore(t, d)
 	}
+
+	t.Run("在るかを聞く子に token を渡さない", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+		d, img, st := setup(t, f)
+
+		_, err := ensureImage(context.Background(), st, img, d)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"PATH=/bin", "RUNNER_UID=501"}, f.envs[stepInspect])
+	})
 
 	t.Run("在れば、別の組み立てが錠を持っていても待たない", func(t *testing.T) {
 		t.Parallel()
@@ -491,6 +513,7 @@ func Test_ensureImage(t *testing.T) {
 		t.Parallel()
 		// 継がないと、この process だけが落ちたときに、子の組み立ての途中で錠が外れる。
 		end := filepath.Join(t.TempDir(), "end")
+		t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
 		f := &fakeDocker{appear: true, build: "(while [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
 		d, img, st := setup(t, f)
 
@@ -691,6 +714,7 @@ func Test_runPrune(t *testing.T) {
 	t.Run("消す子にも錠を継がせる", func(t *testing.T) {
 		t.Parallel()
 		end := filepath.Join(t.TempDir(), "end")
+		t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
 		f := &fakeDocker{remove: "(while [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
 		d, use := used(t, f, pruneAfter)
 
@@ -700,6 +724,17 @@ func Test_runPrune(t *testing.T) {
 		assert.False(t, freeSoon(t, use), "prune だけが先に落ちると、消し終わる前に次の起動が始まる")
 		require.NoError(t, os.WriteFile(end, nil, 0o600))
 		assert.Eventually(t, func() bool { return lockFree(t, use) }, 10*time.Second, 20*time.Millisecond)
+	})
+
+	t.Run("消す子に token を渡さない", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+		d, _ := used(t, f, pruneAfter)
+
+		_, err := run(context.Background(), []string{"prune"}, d)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"PATH=/bin", "RUNNER_UID=501"}, f.envs[stepRemove])
 	})
 
 	t.Run("中断されれば、残りを消さずに 130 で戻る", func(t *testing.T) {
@@ -778,7 +813,7 @@ func Test_command(t *testing.T) {
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()
 
-			cmd := command(context.Background(), "", nil, step, tt.operands...)
+			cmd := command(context.Background(), "", []string{"A=b"}, step, tt.operands...)
 
 			assert.Equal(t, tt.want, cmd.Args)
 			assert.Equal(t, stopGrace, cmd.WaitDelay)
@@ -837,6 +872,16 @@ func Test_resolveImage(t *testing.T) {
 			require.ErrorIs(t, err, tt.want)
 		})
 	}
+
+	t.Run("compose の secret の宣言が変われば、名前も変わる", func(t *testing.T) {
+		t.Parallel()
+		d := newDeps(t, &fakeDocker{}, &fakeClock{})
+		before := resolved(t, d).key
+
+		write(t, d.root, composeFile, strings.ReplaceAll(testCompose, "environment: GITHUB_TOKEN", "environment: OTHER_TOKEN"))
+
+		assert.NotEqual(t, before, resolved(t, d).key)
+	})
 
 	t.Run("文脈の tar には、ハッシュに入れた Dockerfile と全てのファイルが同じ中身で入る", func(t *testing.T) {
 		t.Parallel()
@@ -939,6 +984,7 @@ func Test_store_writeOverride(t *testing.T) {
 
 	t.Run("一時ファイルを作れなければ、前の中身を残す", func(t *testing.T) {
 		t.Parallel()
+		testenv.RequireNonRoot(t, "書けない置き場")
 		st, img := store{dir: t.TempDir()}, image{target: "t", key: "k", platform: "linux/amd64"}
 		name, err := st.writeOverride("s", img)
 		require.NoError(t, err)
