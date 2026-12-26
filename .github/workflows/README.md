@@ -42,9 +42,9 @@ in the job's `environment:`. Other workflows put the marker `# branch-set: <set>
 | `ruleset` | Deploy branches and each line (`<prefix>**`). The same set the rulesets protect | `branches:` |
 | `deploy` | Deploy branches | `branches:`, `if:` containing `contains(fromJSON('[...]'), <ref>)` |
 | `lines` | Each line (`<prefix>**`) | `branches:`, `if:` containing `(startsWith(<ref>, '<prefix>') \|\| ...)` |
-| `gate` | Each line (`<prefix>**`). The same as the target of the line ruleset (`lines`) | `branches:` |
-| `deploy-env` | Deploy branches that have an env. The same as the union of the targets of their rulesets (`deploy-<branch>`) | `branches:` |
-| `deploy-env:<env>` | The single deploy branch that applies env `<env>`. The same as the target of its ruleset (`deploy-<branch>`) | `branches:` |
+| `gate` | Each line (`<prefix>**`). The same as the union of the targets of the line rulesets (`release`, `hotfix`) | `branches:` |
+| `deploy-env` | Deploy branches that have an env. The same as the union of the targets of their rulesets (`<branch>`) | `branches:` |
+| `deploy-env:<env>` | The single deploy branch that applies env `<env>`. The same as the target of its ruleset (`<branch>`) | `branches:` |
 | `release-base-lines` | The release_base deploy branch and each line (`<prefix>**`). The trigger of the workflow that publishes the knowledge graph. `scripts/toolchain/graphify-share` reads, from the same declaration, only the version-shaped lines among these as publication branches | `branches:` |
 
 `repo-settings-check` fails on: unmarked `branches:` / `branches-ignore:` lists (except those of the apply workflow);
@@ -55,7 +55,7 @@ the `repo-settings/` row). Comparisons of values moved into `env:` or step / job
 ## Pull Request gate
 
 The checks of Pull Requests targeting a line (marker `# branch-set: gate`) are judged in one context by job `ci-gate` of `ci-gate.yaml`
-(ADR-0603 decisions 17 and 18). The line ruleset (`lines`) requires
+(ADR-0603 decisions 17 and 18). The line rulesets (`release`, `hotfix`) require
 only `ci-gate`. Which checks run on which paths is owned by [`checks.json`](../settings/checks.json) (key semantics are in
 "checks.json" of [`.github/settings/README.md`](../settings/README.md)). The judgment is owned by `scripts/release/ci-gate` (`poll`).
 
@@ -116,7 +116,7 @@ commit.
 
 - It passes only when the run of every one of those checks is `success`. It fails on events other than push and on refs that are not lines
 - When a later push arrives at the same line, the earlier push's runs of each check and of `line-verify.yaml` are cancelled
-- The deploy branch ruleset (`deploy-<branch>`) requires `line-gate` and does not require
+- The ruleset of each deploy branch (`<branch>`) requires `line-gate` and does not require
   `ci-gate`. The head of a promotion Pull Request is the tip commit of the line, and it waits for the `line-gate` of that push. A commit that did not become
   the tip of the line and a commit whose run was cancelled do not have a successful line verification from a push to the line and do not enter a deploy branch.
   Required checks are matched only by name and reporting app, so `deploy-source-check-<env>` verifies by run, not by name
@@ -139,7 +139,7 @@ and calls the same set of checks as line verification without conditions (`if:`,
 
 The per-target `deploy-gate-<env>.yaml` (marker `# branch-set: deploy-env:<env>`) triggers on Pull Requests targeting the deploy branch of env `<env>`,
 and reports with native jobs the target-dependent contexts (the source check and the
-plan judgment) that its ruleset (`deploy-<branch>`) directly requires. `deploy-gate.yaml` (marker `# branch-set: deploy-env`) reports what is common
+plan judgment) that its ruleset (`<branch>`) directly requires. `deploy-gate.yaml` (marker `# branch-set: deploy-env`) reports what is common
 to all targets.
 The context of a job inside a reusable workflow is prefixed with the caller's name and does not match the required name. A promotion
 Pull Request does not rerun the code checks; it waits for line verification's `line-gate` ("Line verification").
@@ -189,8 +189,8 @@ are in the `required-check-lint/` row of [`scripts/README.md`](../../scripts/REA
 
 - Exactly one job reports each directly required context; it does not call a reusable workflow and has no `name:`;
   its workflow has no `workflow_call`; and `pull_request` has the shape above. If `branches:` is placed, its marker's
-  set is the same as the target of the ruleset that requires the context (`gate` for `lines`; `deploy-env` if every `deploy-<branch>` requires it;
-  `deploy-env:<that env>` if only one `deploy-<branch>` does). The workflow of a context required by a `deploy-<branch>` ruleset has, in `pull_request` `types`,
+  set is the same as the target of the ruleset that requires the context (`gate` for the line rulesets; `deploy-env` if the ruleset of every deploy branch requires it;
+  `deploy-env:<that env>` if only one does). The workflow of a context required by the ruleset of a deploy branch has, in `pull_request` `types`,
   `opened`, `synchronize`, `reopened`, `edited`
 - The line ruleset's required checks are exactly the one `ci-gate`
 - Between the check-triggers markers of the workflows of checks that start themselves and of `removal-gate.yaml` and `plan-gate.yaml` (the triggers, the run title, and the workflow's
@@ -298,9 +298,9 @@ identity root and workload root. There are two placements.
 | job | Trigger | Judgment |
 | --- | --- | --- |
 | `plan-admin` of `terraform-plan.yaml` (plans the identity root and the workload root, in this order, in one job) | Called by `plan-gate.yaml` as `call-terraform-plan-admin` (`terraform-plan-admin` in `checks.json`). Its `plan_env` is `admin`, so it runs only on Pull Requests whose base is a `from` line of `admin` and whose changed files match `paths` | Counts toward the gate's pass/fail |
-| `run-plan-admin-identity`, `run-plan-admin-workload` of `deploy-gate-admin.yaml` | Pull Requests targeting deploy branch `admin`. Not path-filtered — state on the AWS side changes the plan regardless of which files changed | The judgment jobs `plan-admin-identity`, `plan-admin-workload` in the same workflow are directly required by the `deploy-admin` ruleset (the `contexts` of `terraform-plan-admin` in `checks.json`) |
+| `run-plan-admin-identity`, `run-plan-admin-workload` of `deploy-gate-admin.yaml` | Pull Requests targeting deploy branch `admin`. Not path-filtered — state on the AWS side changes the plan regardless of which files changed | The judgment jobs `plan-admin-identity`, `plan-admin-workload` in the same workflow are directly required by the `admin` ruleset (the `contexts` of `terraform-plan-admin` in `checks.json`) |
 | `plan-<env>` of `terraform-plan-<env>.yaml` (`<env>` is `security`, `log-archive`, `dev`, `stg`, `prd`; plans the identity root and the workload root, in this order, in one job) | Called by `plan-gate.yaml` as `call-terraform-plan-<env>` (`terraform-plan-<env>` in `checks.json`). Its `plan_env` is `<env>`, so it runs only on Pull Requests whose base is a `from` line of `<env>` and whose changed files match `paths` | Counts toward the gate's pass/fail |
-| `run-plan-<env>-identity`, `run-plan-<env>-workload` of `deploy-gate-<env>.yaml` | Pull Requests targeting the deploy branch of env `<env>` (same reason as admin) | The judgment jobs `plan-<env>-identity`, `plan-<env>-workload` in the same workflow are directly required by the `deploy-<env>` ruleset (the `contexts` of `terraform-plan-<env>` in `checks.json`) |
+| `run-plan-<env>-identity`, `run-plan-<env>-workload` of `deploy-gate-<env>.yaml` | Pull Requests targeting the deploy branch of env `<env>` (same reason as admin) | The judgment jobs `plan-<env>-identity`, `plan-<env>-workload` in the same workflow are directly required by the ruleset of that env's deploy branch (the `contexts` of `terraform-plan-<env>` in `checks.json`) |
 
 Line verification does not wait for plan ("Line verification").
 
@@ -382,7 +382,7 @@ fails on drift ("branches.json" in [`.github/settings/README.md`](../settings/RE
 - **Changes are applied by promotion.** A change is first merged into the release line, and merging the Pull Request from that release line to `admin`
   runs apply. On Pull Requests targeting `admin`, the source check and plan of `deploy-gate-admin.yaml` run. `admin` advances only by
   Pull Request merges (ruleset)
-- **Which commits may enter `admin` is determined by reachability, not by branch name.** `deploy-source-check-admin` (`deploy-gate-admin.yaml`), required by the `deploy-admin` ruleset,
+- **Which commits may enter `admin` is determined by reachability, not by branch name.** `deploy-source-check-admin` (`deploy-gate-admin.yaml`), required by the `admin` ruleset,
   passes only Pull Requests that satisfy all of the following (ADR-0603 decision 31). It does not look at the head branch name — a branch matching a protection pattern
   can be created with write permission, but only administrators can change the default branch
   - The default branch is one of the `from` lines of `admin` (`release/`) and is not a deploy branch itself
@@ -401,7 +401,7 @@ fails on drift ("branches.json" in [`.github/settings/README.md`](../settings/RE
   `staging`) is a merge commit with the same tree that has this head as its second parent, and in the latest
   attempt of the apply for the push to that tip, the identity and workload applies succeeded. It does not add required contexts. The merge is performed only when
   `make promotion-order-check PR=<number> HEAD=<SHA>`, run just before the merge, ends with the line `promotion-order: verdict accept`
-- **Promotion carries only commits whose line verification succeeded.** The `deploy-admin` ruleset requires `deploy-source-check-admin`, plan, and
+- **Promotion carries only commits whose line verification succeeded.** The `admin` ruleset requires `deploy-source-check-admin`, plan, and
   `line-gate`,
   and does not require `ci-gate`. A promotion Pull Request does not rerun the code checks;
   it waits for the head commit's `line-gate` ("Line verification") (ADR-0601 decision 10)
