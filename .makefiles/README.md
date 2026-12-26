@@ -108,13 +108,10 @@ nothing and exits 0. On failure it prints one line with the log location and the
 
 ### Relation to local hooks
 
-`.lefthook.yaml` only calls `make <target>` and defines no checks. Authority lies with CI; the hooks
-exist for fast feedback ([0501](../docs/adr/0501-development-tooling-composition.md) decision 26).
+`.lefthook.yaml` only calls `make <target>` and defines no checks. Authority lies with CI; the checks placed in
+hooks are limited to what is too late to find after a push ([0501](../docs/adr/0501-development-tooling-composition.md) decision 26):
+the message at commit, and the leak of secrets and the shape of workflows at push. `make push-hook-lint` checks that no push skips them.
 **Do not create a check that holds only in a hook** ([0702](../docs/adr/0702-repository-operations-substrate.md) decision 19).
-
-Heavy pre-commit checks are called through `gate-<name>` in `hygiene/load-band.mk`. Only when the host is saturated and the PR's
-CI will run that check for the change being committed, it skips running locally and prints that it delegated. The details of the judgment are in `scripts/README.md`'s
-load-band row. CI does not call `gate-*`; it calls the original entry points.
 
 ## Per-area sections
 
@@ -744,7 +741,7 @@ The `Makefile` at the repository root (the `include` sequence and `help`, which 
 
 Rewrite `mise.lock` with `make mise-lock`. A plain local `mise install` (including mise's automatic install) rebuilds the whole lock,
 and may rewrite `mise.lock` to include even the `disable_tools` tools. `make versions-check`
-(pre-commit and CI) fails a rewritten `mise.lock` before commit, so restore it with `git restore mise.lock`.
+(CI) fails a rewritten `mise.lock`, so restore it with `git restore mise.lock`.
 
 If `make mise-lock` cannot confirm that the host's `mise` is the `min_version` version in `mise.toml`, it does not write `mise.lock` and
 fails. To build with the declared version without replacing your local mise, run the following command. It fetches the declared version's artifact, under the gitignored `tmp/`,

@@ -109,13 +109,10 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
 
 ### ローカルのフックとの関係
 
-`.lefthook.yaml` は `make <target>` を呼ぶだけで、検査を定義しない。権威は CI にあり、フックは
-速いフィードバックのために在る（[0501](../docs/adr/0501-development-tooling-composition.md) 決定26）。
+`.lefthook.yaml` は `make <target>` を呼ぶだけで、検査を定義しない。権威は CI にあり、フックに置く検査は
+push の後に見つけても遅いものに限る（[0501](../docs/adr/0501-development-tooling-composition.md) 決定26）。
+commit では message を、push では秘密の混入と workflow の形を見る。push がそれらを飛ばさない形であることは `make push-hook-lint` が検査する。
 **フックでのみ成立する検査を作らない**（[0702](../docs/adr/0702-repository-operations-substrate.md) 決定19）。
-
-pre-commit の重い検査は、`hygiene/load-band.mk` の `gate-<名前>` 越しに呼ぶ。ホストが飽和していて、commit する変更で PR の
-CI がその検査を走らせるときだけ、手元では走らせず、任せたことを出力する。判定の詳細は `scripts/README.md` の
-load-band の行が持つ。CI は `gate-*` を呼ばず、元の入口を呼ぶ。
 
 ## 領域ごとの節
 
@@ -746,7 +743,7 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 
 `mise.lock` は `make mise-lock` で書き直す。手元の素の `mise install`（mise の自動の install を含む）は lock の全体を作り直し、
 `disable_tools` の道具まで載せて `mise.lock` を書き換えることがある。書き換わった `mise.lock` は `make versions-check`
-（pre-commit と CI）が commit の前に落とすので、`git restore mise.lock` で戻す。
+（CI）が落とすので、`git restore mise.lock` で戻す。
 
 `make mise-lock` は、ホストの `mise` が `mise.toml` の `min_version` の版だと確かめられなければ、`mise.lock` を書かずに
 落ちる。手元の mise を入れ替えずに宣言の版で作るには、次のコマンドを走らせる。宣言の版の配布物を gitignore された `tmp/`

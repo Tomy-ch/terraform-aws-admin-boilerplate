@@ -11,7 +11,7 @@
 | 操作 | make | 書き換えるもの | 誰が |
 | --- | --- | --- | --- |
 | 生成 | `repo-settings-apply` | ruleset の宣言の生成する区間（「rulesets/」）と、apply の workflow の `on.push.branches` と、印 `# branch-set: <集合>` の行 | 誰でも |
-| 宣言の整合 | `repo-settings-check` | 無し | CI（required）と pre-commit |
+| 宣言の整合 | `repo-settings-check` | 無し | CI（required） |
 | 突合 | `repo-settings-drift` | 無し（GET のみ） | 人が手元で（誰でも） |
 | 適用 | `setup-branch-protection-apply` / `setup-environments-apply` / `setup-vulnerability-reporting-apply` | GitHub の ruleset / environment / Private Vulnerability Reporting | 管理者の資格情報を持つ人 |
 | デプロイブランチの作成 | `setup-deploy-branch-create DEPLOY_ENV=<env>` | GitHub のブランチ（env のデプロイブランチを、デフォルトブランチの先頭から作る。在れば失敗する） | 管理者の資格情報を持つ人（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 で1回） |
