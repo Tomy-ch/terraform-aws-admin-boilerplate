@@ -244,7 +244,7 @@ go の照合値 (docker/tools/Dockerfile): 一致が 0 件、期待は 1 件
 
 ## 9. hook の summary が読めない
 
-hook が走らせるのは、`git commit` のときの message の検査と、`git push` のときの秘密の走査と workflow の形の検査である
+hook が走らせるのは、`git commit` のときの message の検査と、`git push` のときの秘密の走査・同じ message の検査・workflow の形の検査である
 （`.lefthook.yaml`）。push の summary は、各コマンドを `✔️` か `🥊` で並べる。
 **`🥊` は失敗である** —— バナーにも同じ絵文字が出るので、そちらと取り違えない。1つでも落ちれば push は止まり、`origin` には何も届かない。
 

@@ -81,7 +81,7 @@ If the English canonical is created at the original path in the same commit, Git
 and the translation's history can no longer be followed as a rename.
 
 For skills (`SKILL.md`) and Markdown role definitions, put the move and the English canonical in the same commit.
-`make skill-lint`, which runs in pre-commit, fails a state that lacks the canonical. In this case, the translation's history cannot be followed as a rename.
+`make skill-lint` fails a state that lacks the canonical. In this case, the translation's history cannot be followed as a rename.
 
 ### 3. Write
 

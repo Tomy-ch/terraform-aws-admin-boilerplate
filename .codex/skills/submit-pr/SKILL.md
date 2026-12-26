@@ -270,10 +270,10 @@ Never use `--force` or `--force-with-lease`.
 
 On push failure (non-fast-forward, permission denied, network error, etc.), report the error verbatim to the user and stop. Do not attempt automatic recovery.
 
-### pre-push checks only for leaked secrets
+### What pre-push checks
 
-`pre-push` runs only `make secret-scan` and `make trufflehog-scan` (`.lefthook.yaml`). **The heavy gates do not pass through here.**
-`pre-commit` and CI own them, so a push is not "the last check".
+`pre-push` runs only what is too late to find after a push: the scan for secrets, the commit messages, and the shape of the workflows
+(`.lefthook.yaml`). **The other checks do not pass through here.** CI owns them, so a push is not "the last check".
 
 When a leak is detected, the first move is to **revoke** the credential, not to remove it from history
 ([ADR-0302](../../../docs/adr/0302-secret-leak-detection.md) decision 4). Once it is pushed,

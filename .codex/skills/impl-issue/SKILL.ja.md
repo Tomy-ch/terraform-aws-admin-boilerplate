@@ -455,7 +455,7 @@ make ai-pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
 
 ## 手順 6 —— 手元のゲート
 
-Go の変更は `make ai-go-fmt` で整形する。pre-commit の全検査は `lefthook run pre-commit --force` が所有する。CODEX.md に従い、手元では変更に対応する検査を実行し、残りは CI の結果を確認する。hook と CI の検査は `.lefthook.yaml` と workflow で確かめ、合否はフィルタ無しの出力と終了コードで読む（`$repo-ops` §9）。
+`make ai-go-fmt` が `scripts/` の Go を整形する。この手順は検査を走らせない。検査は CI が走らせる。
 
 ローカルで走らせなかったものがあるなら、**PR にそう書く**。沈黙は「検証済み」と読まれる。
 

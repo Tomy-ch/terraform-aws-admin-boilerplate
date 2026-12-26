@@ -8,7 +8,7 @@
 
 このコマンドは検査を走らせない。検査は CI が走らせる。
 
-`git commit` が起動するのは、message の検査（`.lefthook.yaml` の `commit-msg`）だけである。hook は既定でコンテナの中で道具を起動する。道具を host で動かす窓では、`RUNNER_MODE=host git commit` のように前に付ける。
+`git commit` が起動する検査は、message の検査（`.lefthook.yaml` の `commit-msg`）だけである。hook は既定でコンテナの中で道具を起動する。道具を host で動かす窓では、`RUNNER_MODE=host git commit` のように前に付ける。
 
 ## 手順 0. 自動整形
 

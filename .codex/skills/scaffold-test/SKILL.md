@@ -137,7 +137,7 @@ Rules for mapping viewpoints to a concrete test file skeleton.
    cannot be verified and cannot be reached** (such as a helper whose failure path calls `tb.Fatalf`); even then, declare the
    `TestXxx` with the conventional name and write `t.Skip("<why-it-cannot-be-verified>")`. **"Another test covers it" is not an exemption** —
    it stays green after that test shrinks.
-   **`make test-mapping` checks whether the frame exists** (pre-commit in `.lefthook.yaml` and
+   **`make test-mapping` checks whether the frame exists** (CI runs it in
    `.github/workflows/go-test.yaml`). The tool's doc comment owns the details of the judgment; do not copy them here.
    **The tool accepts the same range as rule 1.** For an exported subject it passes when **exactly one** of `TestFoo` and `Test_Foo`
    (for methods, `TestT_Bar` and `Test_T_Bar`) exists; having both is a violation.

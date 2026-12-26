@@ -14,7 +14,7 @@ This command analyzes uncommitted changes in the working tree and produces one o
 
 This command runs no checks. CI runs them.
 
-`git commit` starts only the message check (`commit-msg` in `.lefthook.yaml`). The hook starts its tool in a container by default. In a window that runs tools on the host, prefix the command: `RUNNER_MODE=host git commit`.
+The only check that `git commit` starts is the message check (`commit-msg` in `.lefthook.yaml`). The hook starts its tool in a container by default. In a window that runs tools on the host, prefix the command: `RUNNER_MODE=host git commit`.
 
 ## Step 0. Auto-format
 

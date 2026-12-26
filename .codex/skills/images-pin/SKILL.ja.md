@@ -23,7 +23,7 @@
 - `docker/images-pin.toml` が lockfile である: `"image:tag" = "sha256:<hex>"`（`apply` の SSOT で、`resolve` が作り直す）。これは**1つの平らな map** である —— Dockerfile と compose のイメージが同居し、どのファイルから来たかに関わらず `image:tag` を鍵にする。見出しは `Docker base image / docker compose image の pin 対象 digest（SSOT）` である。
 - `make pin-images-resolve` —— `docker/*/Dockerfile` のすべての `FROM` **と `docker-compose*.yaml` のすべての `image:`** を集め、各 `image:tag` の現在の digest を `docker buildx imagetools inspect` で解決し、cooldown を当てて lockfile を書き直す。関門は環境変数 `PIN_IMAGES_MIN_AGE_DAYS`（既定は `scripts/lib/cooldown` の `PinWindowDays`）が決める。
 - `make pin-images-apply` —— 各 `FROM` / compose の `image:` を lockfile から `image:tag@<digest>` へ pin する。**fail-closed**: lockfile に無いイメージをタグだけへ正規化しない（digest を剥がさない）—— `未登録` のエラーとして報告し、非ゼロで終わる。lockfile が唯一の正である: 参照は、そこに登録されたイメージだけを指してよい。
-- `make pin-images-check` —— すべての `FROM` / compose の `image:` が digest で pin され、かつ lockfile に登録されていることを、書き込まずに確かめる（CI / hook）。ネットワークを使わない（lockfile と Dockerfile と compose のファイルだけを読む）。fail-closed: `未固定`（タグだけで digest が無い）、`未登録`（digest はあるが lockfile に無い）、ずれ（digest ≠ lockfile）で非ゼロで終わり、`❌ image 参照が未固定か lockfile と不一致です …` と報告する。CI の関門は `.github/workflows/repo-lint.yaml` の `pin-images-check` の部分である。
+- `make pin-images-check` —— すべての `FROM` / compose の `image:` が digest で pin され、かつ lockfile に登録されていることを、書き込まずに確かめる（CI）。ネットワークを使わない（lockfile と Dockerfile と compose のファイルだけを読む）。fail-closed: `未固定`（タグだけで digest が無い）、`未登録`（digest はあるが lockfile に無い）、ずれ（digest ≠ lockfile）で非ゼロで終わり、`❌ image 参照が未固定か lockfile と不一致です …` と報告する。CI の関門は `.github/workflows/repo-lint.yaml` の `pin-images-check` の部分である。
 
 ## cooldown と隔離の規則（このスキルの核）
 
@@ -134,7 +134,7 @@ make ai-docker-lint          # hadolint over docker/*/Dockerfile
 - **動きの速いタグは止まることがある。** タグが `N` 日より短い間隔で再ビルドされると、現在の digest は常に出来立てで、pin は最後の熟成済みのものから先へ進まない。それは受け入れた cooldown の費用である。セキュリティの修正をもっと早く採る必要があるときだけ、意図して `N` を下げ（危険を書き留める）—— そしてそうするときは、急ぎだけを理由に上書きせず、先に digest を調べる（手順 3）。
 - **証拠が薄いのはエコシステムの性質であり、調査の欠けではない。** 再ビルドには読むソースの差分が無いので、ここでの `$supply-chain-triage` は SBOM のパッケージの差分と image config に頼り、しばしば INSUFFICIENT-EVIDENCE を返す。rule 2 と rule 3 は、まさにこのエコシステムが直接答えられないから在る。だからその窓は、より短い `RegistryWindowDays` ではなく `PinWindowDays` である（どちらも `scripts/lib/cooldown` に在る）。
 - **マルチアーキテクチャの digest。** `resolve` は最上位の image-index の digest を pin し（Docker はそこからプラットフォームごとの manifest を解決する）、経過の確かめにはプラットフォームごとの `created` のうち最も早いものを読む。
-- **強制。** ローカルは lefthook の `pin-images-check`（glob は `docker/**/Dockerfile` + `docker-compose.yaml` + `docker/images-pin.toml`）、CI は `.github/workflows/repo-lint.yaml` の `pin-images-check` の部分。**こちらは merge を実際に塞ぐ** —— `.github/settings/checks.json` の `required: true` の検査 `repo-lint` が部分 `pin-images-check` を持ち、Pull Request の `gate` と線の検証の `line-gate` がその結果で判定する。走らせるかどうかは gate が `checks.json` の部分の `paths` で決め、この workflow は `pull_request` で起動しない（ADR-0603 決定16-17）。
+- **強制。** `.github/workflows/repo-lint.yaml` の `pin-images-check` の部分が見る。**こちらは merge を実際に塞ぐ** —— `.github/settings/checks.json` の `required: true` の検査 `repo-lint` が部分 `pin-images-check` を持ち、Pull Request の `gate` と線の検証の `line-gate` がその結果で判定する。走らせるかどうかは gate が `checks.json` の部分の `paths` で決め、この workflow は `pull_request` で起動しない（ADR-0603 決定16-17）。
 - **冪等性**: 2回目の `apply` は何もせず、`pin-images-check` は通る。
 - このスキルは自動で push しない。
 

@@ -77,7 +77,7 @@ git mv path/to/X.md path/to/X.ja.md
 訳の履歴を改名として辿れなくなる。
 
 スキル（`SKILL.md`）と Markdown の役の定義は、移動と英語の正本を同じコミットにまとめる。
-正本を欠く状態は pre-commit で動く `make skill-lint` が落とす。この場合、訳の履歴は改名として辿れない。
+正本を欠く状態は `make skill-lint` が落とす。この場合、訳の履歴は改名として辿れない。
 
 ### 3. 書く
 
