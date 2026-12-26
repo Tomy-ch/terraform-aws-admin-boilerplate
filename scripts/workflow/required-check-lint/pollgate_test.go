@@ -18,7 +18,7 @@ const pollGateSrc = "on:\n" +
 	"  group: pr-gate-${{ github.ref }}\n" +
 	"  cancel-in-progress: true\n" +
 	"jobs:\n" +
-	"  gate:\n" +
+	"  ci-gate:\n" +
 	"    runs-on: x\n" +
 	"    timeout-minutes: 70\n" +
 	"    permissions:\n" +
@@ -199,7 +199,7 @@ func Test_pollWorkflowFindings(t *testing.T) {
 		"最上位の env":      {"jobs:\n", "env:\n  A: b\njobs:\n", "最上位に env: を置けません"},
 		"最上位の defaults": {"jobs:\n", "defaults:\n  run:\n    shell: sh\njobs:\n", "最上位に defaults: を置けません"},
 		"ほかの job":       {"jobs:\n", "jobs:\n  other:\n    runs-on: x\n", "job `other` を置けません"},
-		"判定の job が無い":   {"  gate:\n", "  judge:\n", "job `gate` は 1 件必要です（実際: 0）"},
+		"判定の job が無い":   {"  ci-gate:\n", "  judge:\n", "job `ci-gate` は 1 件必要です（実際: 0）"},
 	} {
 		t.Run(name+"は違反", func(t *testing.T) {
 			t.Parallel()
@@ -241,7 +241,7 @@ func Test_pollJobKeyFindings(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `gate` "+c.want)
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `ci-gate` "+c.want)
 		})
 	}
 
@@ -256,7 +256,7 @@ func Test_pollStepsFindings(t *testing.T) {
 
 	t.Run("履歴を取らない gate の checkout は違反", func(t *testing.T) {
 		t.Parallel()
-		assert.Contains(t, pollMessages(t, replaced(t, "          fetch-depth: 0\n", "")), "job `gate` の 1 番目の step は with が `fetch-depth: 0`、`persist-credentials: false` だけの")
+		assert.Contains(t, pollMessages(t, replaced(t, "          fetch-depth: 0\n", "")), "job `ci-gate` の 1 番目の step は with が `fetch-depth: 0`、`persist-credentials: false` だけの")
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
@@ -268,7 +268,7 @@ func Test_pollStepsFindings(t *testing.T) {
 	} {
 		t.Run(name+"は違反", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `gate` "+c.want)
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `ci-gate` "+c.want)
 		})
 	}
 
@@ -297,7 +297,7 @@ func Test_pollStepsFindings(t *testing.T) {
 		t.Parallel()
 		before, _, ok := strings.Cut(pollGateSrc, "    steps:\n")
 		require.True(t, ok)
-		assert.Contains(t, pollMessages(t, before+"    steps: x\n"), "job `gate` に steps の一覧がありません")
+		assert.Contains(t, pollMessages(t, before+"    steps: x\n"), "job `ci-gate` に steps の一覧がありません")
 	})
 }
 

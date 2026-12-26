@@ -623,7 +623,7 @@ classes = ["mise"]
 
 # 宣言（checks.json と branches.json）を git から読み、検査の workflow の run を GitHub の API で問い合わせる。
 # scripts/release/ci-gate は setup-go の Go で建てる。
-[job."pr-gate.yaml:gate"]
+[job."pr-gate.yaml:ci-gate"]
 classes = ["mise"]
 
 # 宣言と差分を git から読み、plan の検査のうち呼ぶものを選ぶ。scripts/release/ci-gate は setup-go の Go で建てる。

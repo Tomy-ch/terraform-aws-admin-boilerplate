@@ -58,7 +58,7 @@ func validTree() map[string]string {
 		"rulesets/common.json": `{"rules": [{"type": "deletion"}]}`,
 		"branches.json": `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "main", "release_base": true}],
   "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`,
-		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate"}]}}]}`,
+		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}]}}]}`,
 		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check-admin"}, {"context": "line-gate"}]}}]}`,
 		"checks.json": `{"checks": [
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
@@ -551,14 +551,14 @@ func Test_run(t *testing.T) {
 		t.Run("線の ruleset の違反は、-rulesets のディレクトリの lines.json へ報告する", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, treeWith(map[string]string{
-				"rulesets/lines.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate"}, {"context": "build"}]}}]}`,
+				"rulesets/lines.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}, {"context": "build"}]}}]}`,
 				"wf/ci.yaml":          "on:\n  pull_request:\njobs:\n  build:\n    runs-on: x\n",
 			}))
 			var out bytes.Buffer
 			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "2 件の不整合", "ci.yaml が宣言に無いまま線への Pull Request で起動することも挙げる")
 			assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", "lines.json")+"\n")
-			assert.Contains(t, out.String(), "（実際: [gate, build]）")
+			assert.Contains(t, out.String(), "（実際: [ci-gate, build]）")
 		})
 
 		t.Run("検査の paths の pattern が木のどのファイルにも当たらなければ落ちる", func(t *testing.T) {

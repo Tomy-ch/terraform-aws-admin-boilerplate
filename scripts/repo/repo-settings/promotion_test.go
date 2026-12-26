@@ -238,8 +238,8 @@ jobs:
 	prGateFixture = `on:
   pull_request:
 jobs:
-  gate:
-    name: gate
+  ci-gate:
+    name: ci-gate
     runs-on: x
 `
 )

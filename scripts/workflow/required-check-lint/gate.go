@@ -27,7 +27,7 @@ const (
 	prGateFile          = "pr-gate.yaml"
 	lineVerifyFile      = "line-verify.yaml"
 	scheduledVerifyFile = "scheduled-verify.yaml"
-	gateJob             = "gate"
+	gateJob             = "ci-gate"
 	lineGateJob         = "line-gate"
 	localWorkflowPrefix = "./.github/workflows/"
 
@@ -541,7 +541,7 @@ func deploySet(set string) bool {
 	return set == setDeployEnv || of
 }
 
-// linesRulesetFindings は、線の ruleset の required の context がちょうど gate の1つであることを検査します
+// linesRulesetFindings は、線の ruleset の required の context がちょうど ci-gate の1つであることを検査します
 // （決定35）。gate のほかの context は、gate が結果を待つ検査と二重に required になるか、gate の判定の外で報告される。
 func linesRulesetFindings(in gateInput) []lintreport.Finding {
 	var got []string

@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  gate:
+  ci-gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     permissions:
