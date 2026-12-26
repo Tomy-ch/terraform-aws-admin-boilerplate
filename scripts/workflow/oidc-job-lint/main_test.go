@@ -6982,7 +6982,7 @@ func Test_planTriggerAllowed(t *testing.T) {
 
 // callerWorkflow は、id-token: write を渡して reusable workflow を呼ぶ job を持つ workflow。
 var callerWorkflow = strings.Join([]string{
-	"name: PR Gate",
+	"name: CI Gate",
 	"",
 	"on:",
 	"  pull_request:",

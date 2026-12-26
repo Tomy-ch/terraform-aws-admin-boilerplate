@@ -28,19 +28,22 @@
 
 ## 2. commit
 
-- `/commit` は各 commit を `--no-verify` で作り、最後に hook の全体を1回走らせる（最後の検証の段）。クラスタで所有者の常設の
-  答えがあるときは その段を走らせない（`/cluster-bootstrap` §2）。単独の窓では `/commit` の手順どおりに走らせる。
+- **commit で hook を走らせるかは、`local.md` *検査と負荷* が決める。** merge commit も同じである。commit に `--no-verify` を
+  付けるのは、その節がそう述べるときだけである。何も書いていなければ、`--no-verify` を付けずに commit する。クラスタでは、`/commit` の最後に
+  検証の段が在っても走らせない（`/cluster-worker` §6）。単独の窓では `/commit` の手順に従う。どれも push（§3）には及ばない。
 - **件名の prefix の直後に issue 番号を置かない。** `Fix: #N` は閉じるキーワードとして読まれ、既定のブランチへの
   merge で issue が閉じる。番号は後ろへ回す（「Fix: …の…（#N）」）。commit の本文にも `Closes #N` を書かず、
   `Refs #N` にする。閉じるのは PR 本文の `Closes` だけ。
-- リリース線を取り込む merge commit は、既定の件名のまま（`git commit --no-verify --no-edit`）。`Merge: …` の
+- リリース線を取り込む merge commit は、既定の件名のまま（`git commit --no-edit`）。`Merge: …` の
   ような自作の件名は commit message の検査が型として落とす。merge の中の追加の直しは、本文に書くか型つきの別の commit に。
 - **`git mv` は移しを index に積み、素の `git commit` は index の全部を取る。** 移しを積んだまま別のパスを `git add` して
   commit すると、移しもその commit に入る。パスで区切るときは `git commit -- <paths>` を使い、移しはその commit の
   直前に積む。
 - commit の本文に誤りを書いても amend しない。正しい事実を PR 本文に書く。
 - 未 push の branch に入れてはいけない値（秘密の形の値、抑止を要る形）が入ったら、同じ base から新しい branch を
-  切り、`git checkout <古い> -- <paths>` か `git cherry-pick -n` で役割ごとに積み直す。古い方を消す前に、
+  切り、`git restore --source=<古い> -- <paths>` か `git cherry-pick -n` で役割ごとに積み直す。`git restore` が変えるのは
+  作業ツリーだけなので、直後に `git add -- <paths>` を打つ。打たないと、古い branch で新しく足したファイルが、エラーも無く
+  commit から漏れる。古い方を消す前に、
   `git diff <古い> <新しい>` が空なことと、古い branch が origin に無いことを確かめる。全履歴の秘密の走査は
   ローカルの全 ref を読むので、古い branch が残る限り0件にならない。
 - **ビルドの成果物を commit しない。** `-o` の無い `go build` は、いまのディレクトリに binary を残す。出力は `tmp/` の下に
@@ -51,13 +54,15 @@
 ## 3. push
 
 - push は `git push -u origin <branch>` を、`local.md` *検査と負荷* の hook の設定を付けて打つ。
+- **push の hook を手元で走らせるか、CI に任せるかも、その節が決める。** CI に任せるときは、push の hook が持つ秘密の検査の
+  すべてを、push のたびに先に手で走らせ、終了コードで読み、命令ごとの結果を報告に書く。その検査はその節が挙げる。1つも無いか、hook が持つものより少なければ、push せずに統括へ知らせる。どの設定でも、秘密の検査を通さずに push しない。
 - **push の前にリリース線を取り込み、PR ができたら `mergeable` を確かめる**（`/submit-pr` が開いた後と、その後の push の
   たび）。base と衝突している PR では `pull_request` の
   workflow が起動せず、check の一覧は0件のままになる —— 「まだ待っている」のではない。
   `gh pr view <PR> --json mergeable,mergeStateStatus` で読む。CONFLICTING なら取り込んで（§6）push し直す。
 - **pre-push が落ちたら、打ち直す前にログを残す。** `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1` を
   打ち、どの段が落ちたかを読んでから打ち直す。理由が分からないまま通すと、検査を飛ばしたのと見分けがつかない。
-  報告に `--no-verify` も `LEFTHOOK=0` も付けていないことと、ログのパスを書く。
+  hook を手元で走らせるなら、報告に `--no-verify` も `LEFTHOOK=0` も付けていないことと、ログのパスを書く。
 - `local.md` *環境* が挙げるもので落ちたら、統括に知らせる。
 - リモートの branch を消すときは、`local.md` *作業場所* に従う。
 
@@ -109,6 +114,8 @@
 
 ## 6. リリース線の取り込み
 
+- 取り込む線は、その PR の base である（`gh pr view <PR> --json baseRefName`）。PR がまだ無ければ、これから開く PR の
+  base（活きたリリース線か、所有者が答えた base）である。
 - 取り込みは merge で（rebase しない）。衝突は `/resolve-merge` で解く。生成物は手で直さず、作り直す。
 - 束の中で先の PR と衝突して DIRTY になったら、統括から取り込みを頼まれる。
 - 新しいリリース線へ宛先を付け替えた後は、`origin/<新しい線>` を merge で取り込む。宛先を変えただけでは merge ref
@@ -118,7 +125,8 @@
 - `AGENTS.md` の同じ項を相手の PR も書き換えていたら、リリース線側の新しい字面を採り、自分の意図だけを当て直す。
 - merge の途中で自分の直しを別の commit に分けたいときに、`git restore --staged` で外さない（取り込んだ側の
   そのファイルの内容が merge の commit から抜ける）。merge は解消だけで commit し、直しは後に足す。
-- 長い1行の表が衝突したら、`git checkout --conflict=diff3` で三者の版を出し、句読点で区切って `git merge-file`
+- 長い1行の表が衝突したら、`git checkout --conflict=diff3` で三者の版を出し（使えなければ `git show :1:<path>`・`:2:<path>`・`:3:<path>` で
+  書き出す。どれかが無ければ、片方がファイルを足したか消したので、`/resolve-merge` に任せる）、句読点で区切って `git merge-file`
   に掛けると機械で解けることが多い。区切りの印に NUL を使わない（binary と見なされる）。
 - 生成したファイルや解決の結果のファイルが衝突したら、`local.md` *作り直すファイル* に従う。
 - 取り込んだ新しい入口やテストが、自分の PR が外したもの（宣言の欄・fixture・address）を読んでいないかを、

@@ -428,6 +428,9 @@ classes = ["deps-dev"]
 extra = [
   "api.securityscorecards.dev",
 ]
+
+[job."dependency-review.yaml:comment"]
+classes = []
 # github-code-security:end
 
 [job."promotion-compat.yaml:promotion-compat"]
@@ -504,6 +507,9 @@ classes = []
 [job."trivy-secret.yaml:trivy-secret"]
 classes = ["mise"]
 
+[job."trivy-secret.yaml:comment"]
+classes = []
+
 [job."tool-cooldown.yaml:tool-cooldown"]
 classes = ["mise"]
 # provider の版の公開時刻と一覧を Terraform Registry の API から引く。PyPI の道具の版と Python の版の
@@ -539,7 +545,7 @@ extra = [
 [job."sonarcloud.yaml:findings"]
 classes = ["go"]
 
-[job."sonarcloud.yaml:report"]
+[job."sonarcloud.yaml:comment"]
 classes = []
 
 # 既定のブランチへの push で main branch を解析する。宛先と取得元は sonarcloud.yaml:sonarcloud と同じ。
@@ -617,7 +623,7 @@ classes = ["mise"]
 
 # 宣言（checks.json と branches.json）を git から読み、検査の workflow の run を GitHub の API で問い合わせる。
 # scripts/release/ci-gate は setup-go の Go で建てる。
-[job."pr-gate.yaml:gate"]
+[job."ci-gate.yaml:ci-gate"]
 classes = ["mise"]
 
 # 宣言と差分を git から読み、plan の検査のうち呼ぶものを選ぶ。scripts/release/ci-gate は setup-go の Go で建てる。
@@ -1268,8 +1274,14 @@ classes = []
 [job."trivy-fs.yaml:trivy-fs"]
 classes = ["trivy"]
 
+[job."trivy-fs.yaml:comment"]
+classes = []
+
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["trivy"]
+
+[job."trivy-release-gate.yaml:comment"]
+classes = []
 
 # ツールランナーのイメージを組んで走査する。ベースイメージ（Docker Hub と ghcr.io）、go_tools と python_tools の段の apt
 # （deb.debian.org）と mise の道具、node_tools の段の apk、python_tools の段の lockfile の wheel の配布元。
@@ -1287,6 +1299,9 @@ classes = ["mise"]
 extra = [
   "vuln.go.dev",
 ]
+
+[job."govulncheck.yaml:comment"]
+classes = []
 
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]

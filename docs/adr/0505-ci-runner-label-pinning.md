@@ -59,13 +59,13 @@ For the definitions of the evaluation axes, see [ADR-0101](0101-architecture-pri
 
 ## Verification
 
-`make pin-runners-check` (`scripts/toolchain/pin-runners`) matches the declaration against each workflow's `runs-on:`. The pre-commit hook and the CI `pin-runners-check` job run it. The judgment is the same path as `apply`, run without rewriting, and has no separate implementation ([ADR-0702](0702-repository-operations-substrate.md) (Make the repository operations substrate an independent area, implemented in Go) decisions 10-12).
+`make pin-runners-check` (`scripts/toolchain/pin-runners`) matches the declaration against each workflow's `runs-on:`. CI runs it as a required check. The judgment is the same path as `apply`, run without rewriting, and has no separate implementation ([ADR-0702](0702-repository-operations-substrate.md) (Make the repository operations substrate an independent area, implemented in Go) decisions 10-12).
 
 ## Consequences
 
-- `runs-on:` in `.github/workflows/**` becomes a generated copy. Editing it by hand fails the hook.
+- `runs-on:` in `.github/workflows/**` becomes a generated copy. Editing it by hand fails the check.
 - A change that raises a version appears as one line of the declaration and the diff of the copies generated from it.
-- When adding a new workflow, run `make pin-runners-apply`. If it is not run, the hook fails.
+- When adding a new workflow, run `make pin-runners-apply`. If it is not run, the check fails.
 
 ## Conditions for revisiting
 

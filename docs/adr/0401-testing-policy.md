@@ -71,7 +71,7 @@ Therefore, each failure mode needs an assigned means of detection, and failure m
    | Trigger | Layers run |
    | --- | --- |
    | Pull Request | Static Analysis / Contract Test / Policy Test / Unit Test |
-   | Scheduled run (nightly, etc.) | The same four layers as Pull Request |
+   | Manual run against a chosen ref | The same four layers as Pull Request |
 
    There is no trigger that runs Integration Test or E2E Test (decision 5). plan runs on Pull Requests and promotion Pull Requests, apply runs after a merge into a deployment branch, and drift detection runs on the scheduled run (ADR-0601).
 
@@ -130,7 +130,7 @@ Actual behavior can be verified directly after the Pull Request and before produ
 ## Guarantee scope
 
 - Guaranteed: for supported use cases, the public contract, security invariants and derivation logic are each verified in their corresponding layer. Of the kinds of failure of Integration / E2E, those that the table of decision 5 assigns to plan, the promotion apply, or drift are observed there
-- Not guaranteed: behavior from the user's point of view (reachability, execution results, effectiveness of permission boundaries). That requests that should be denied are actually denied. That recovery from an intentionally broken state works. That resources created outside Terraform are reclaimed. That no resources remain after destroy. Failures caused by differences in inputs, permissions or AWS state between develop / staging, which are applied before prd, and prd (the guarantee scope of ADR-0603 decision 43)
+- Not guaranteed: behavior from the user's point of view (reachability, execution results, effectiveness of permission boundaries). That requests that should be denied are actually denied. That recovery from an intentionally broken state works. That resources created outside Terraform are reclaimed. That no resources remain after destroy. Failures caused by differences in inputs, permissions or AWS state between develop / staging, which are applied before prd, and prd (the guarantee scope of ADR-0603 decision 43). That a check broken by a change outside the tree, such as a runner image update, is noticed before the next Pull Request, push to a line, or manual run (decision 8)
 
 ## Verification
 
@@ -139,7 +139,7 @@ Compliance with this ADR itself is checked by the following.
 - Each supported use case has a reference, and tests refer to it
 - Each supported use case has Contract Tests and Policy Tests
 - Pull Request-triggered tests complete without AWS credentials
-- The four Pull Request layers in the scheduled-run row of decision 8 are run by `.github/workflows/scheduled-verify.yaml` on a daily schedule, as the same tree checks as the Pull Request and the line verification (`line-verify.yaml`). `make required-check-lint` confirms that the workflow has a schedule, that the set of checks it calls matches the tree checks of the line verification and calls them unconditionally, and that the failure notification waits for all checks. The declaration in `.github/settings/checks.json` holds the set of checks called. Which of the four layers each check runs is held by the called workflow and make entry point, and the check does not confirm it (changes to `.github/settings/checks.json` are seen by code owner review. Changes to the called workflow are seen by it only where CODEOWNERS assigns an owner).
+- The four Pull Request layers in the manual-run row of decision 8 are run by `.github/workflows/scheduled-verify.yaml` on manual dispatch, as the same tree checks as the Pull Request and the line verification (`line-verify.yaml`). `make required-check-lint` confirms that the workflow starts on manual dispatch and on no other event, and that the set of checks it calls matches the tree checks of the line verification and calls them unconditionally. The declaration in `.github/settings/checks.json` holds the set of checks called. Which of the four layers each check runs is held by the called workflow and make entry point, and the check does not confirm it (changes to `.github/settings/checks.json` are seen by code owner review. Changes to the called workflow are seen by it only where CODEOWNERS assigns an owner).
 
 ## Consequences
 

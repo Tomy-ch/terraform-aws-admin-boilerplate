@@ -38,7 +38,7 @@ func skipped(err error) bool {
 
 // 送出索引の窓の状態。sending は Issue を作る直前に書き、作った後に sent へ進める。sending のまま残った窓は、作った後に
 // 落ちた回かもしれないので、次の回に作る前に送り先の Issue を本文の識別行の完全一致で探す。empty は decide が
-// 送らないと決めた窓で、そう決めたときの窓の開き直した回数を持つ。
+// 送らないと決めた窓。
 const (
 	stateSending = "sending"
 	stateSent    = "sent"
@@ -58,8 +58,6 @@ const (
 type indexEntry struct {
 	State string `json:"state"`
 	Issue int    `json:"issue,omitempty"`
-	// Resumes は、empty と決めたときの窓の開き直した回数。resume で窓が伸びれば食い違うので、判定し直す。
-	Resumes int `json:"resumes,omitempty"`
 }
 
 var githubRemote = regexp.MustCompile(`^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
@@ -79,15 +77,14 @@ func originRepo(run runFunc) (string, error) {
 
 func ghRepo(repo string) string { return ghHost + "/" + repo }
 
-// pending は、閉じていて索引で sent でなく、いまの開き直した回数で empty と決めていない窓を、識別子の順に返します。
+// pending は、閉じていて、索引で sent でも empty でもない窓を、識別子の順に返します。
 func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Window {
 	var out []closedloop.Window
 	for _, w := range ws {
 		if w.Closed == 0 {
 			continue
 		}
-		e := idx[w.ID]
-		if e.State == stateSent || e.State == stateEmpty && e.Resumes == w.Resumes {
+		if st := idx[w.ID].State; st == stateSent || st == stateEmpty {
 			continue
 		}
 		out = append(out, w)
@@ -107,7 +104,7 @@ const (
 // 中断も0の窓は empty。打刻が無く Claude の transcript を数えられなかった窓は、閉じてから retryWindow の間は次の回まで
 // 待ち、過ぎたら empty。Codex の窓は件数を数えないので、打刻が無ければ empty。
 func decide(s summary, sinceClose time.Duration) verdict {
-	if len(s.marks) > 0 {
+	if s.marked {
 		return sendIt
 	}
 	if s.counts.known {
@@ -120,30 +117,6 @@ func decide(s summary, sinceClose time.Duration) verdict {
 		return retryLater
 	}
 	return recordEmpty
-}
-
-// report は、送る予定の題と本文を out へ出します。gh を起動せず、索引も窓の凍結も書きません。
-func report(st closedloop.Store, cfg closedloop.Config, out io.Writer) error {
-	ws, err := st.Windows()
-	if err != nil {
-		return err
-	}
-	idx, err := readIndex(st.Root)
-	if err != nil {
-		return err
-	}
-	for _, w := range pending(ws, idx) {
-		s := summarize(w, cfg)
-		if decide(s, st.Now().Sub(time.UnixMilli(w.Closed))) != sendIt {
-			continue
-		}
-		title, body := render(s, cfg)
-		if err := validate(title, body); err != nil {
-			return xerrors.Wrapf(err, "%s", w.ID)
-		}
-		fmt.Fprintf(out, "%s\n\n%s\n", title, body)
-	}
-	return nil
 }
 
 type sender struct {
@@ -166,6 +139,10 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 		return errLocked
 	}
 	defer release()
+	if err := st.Collect(); err != nil {
+		// 移せない打刻のために、ほかの窓の送出を止めない。
+		fmt.Fprintf(log, "closed-loop: %v\n", err)
+	}
 	ws, err := st.Windows()
 	if err != nil {
 		return err
@@ -199,14 +176,10 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 	return xerrors.Join(errs...)
 }
 
-// one は、閉じた窓 w を1件送ります。窓を凍結するのは送ると決めた後だけで、凍結した窓は resume で伸びず新しい窓を開く。
-// 待つ窓・empty の窓・本文が形に当たらない窓は凍結しないので、resume で同じ窓が続く。
+// one は、閉じた窓 w を1件送ります。
 // sending のまま残った窓は、何を送るかを決める前に、作った Issue が在るかを先に確かめる。
 func (sd sender) one(w closedloop.Window) error {
 	id := w.ID
-	if w.Closed == 0 {
-		return nil
-	}
 	sending := sd.idx[id].State == stateSending
 	if sending {
 		n, err := findIssue(sd.run, sd.repo, id)
@@ -227,16 +200,11 @@ func (sd sender) one(w closedloop.Window) error {
 			return nil
 		}
 		if v == recordEmpty {
-			return sd.record(id, indexEntry{State: stateEmpty, Resumes: w.Resumes})
+			return sd.record(id, indexEntry{State: stateEmpty})
 		}
 		return nil
 	}
-	if err := sd.st.Freeze(w); xerrors.Is(err, closedloop.ErrOpen) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	title, body := render(s, sd.cfg)
+	title, body := render(s)
 	if err := sd.record(id, indexEntry{State: stateSending}); err != nil {
 		return err
 	}
@@ -264,7 +232,7 @@ func (sd sender) prepare(w closedloop.Window) (summary, verdict, error) {
 	if v != sendIt {
 		return s, v, nil
 	}
-	if err := validate(render(s, sd.cfg)); err != nil {
+	if err := validate(render(s)); err != nil {
 		return s, v, xerrors.Wrapf(err, "%s", w.ID)
 	}
 	return s, v, nil

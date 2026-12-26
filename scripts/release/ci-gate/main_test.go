@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,6 +114,8 @@ func repoOf(declBody string, files map[string]string) fakeGit {
 	return fakeGit{trees: map[string]map[string]string{"base": base, "head": head}, rng: "base...head", files: slices.Sorted(maps.Keys(files))}
 }
 
+var removableDecl = strings.Replace(repoDecl, `"scope": "tree", "required": true}`, `"scope": "tree", "required": true, "removable": "使わない"}`, 1)
+
 var removedGoHead = map[string]string{
 	"a/b.go":        "package b\n",
 	checksdecl.File: `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`,
@@ -169,7 +170,7 @@ func Test_run(t *testing.T) {
 
 	pollPR := func(t *testing.T, g fakeGit, extra []string, out *bytes.Buffer, rs ...wfRun) error {
 		t.Helper()
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(rs...))
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(rs...))
 		api, _ := fakeAPI(list)
 		return runWith(prArgs("poll", extra...), g.reader(), prEnv(t, "head"), out, api, newFakeClock().clock())
 	}
@@ -209,26 +210,6 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, "run=[\"always\",\"plan-qa\"]\n", string(got))
 		})
 
-		t.Run("changes は足した検査が無ければ Pull Request の木の分岐の宣言を読まず、壊れていても既存の検査を出力する", func(t *testing.T) {
-			t.Parallel()
-			outFile := filepath.Join(t.TempDir(), "out")
-			var out bytes.Buffer
-			g := repoOf(repoDecl, map[string]string{branchdecl.File: "{"}).reader()
-			show := g.show
-			var headBranchReads atomic.Int32
-			g.show = func(rev, path string) ([]byte, error) {
-				if rev == "head" && path == branchdecl.File {
-					headBranchReads.Add(1)
-				}
-				return show(rev, path)
-			}
-			require.NoError(t, run(prArgs("changes", "--output", outFile), g, envOf(nil), &out))
-			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
-			require.NoError(t, err)
-			assert.Equal(t, "run=[\"always\"]\n", string(got))
-			assert.Zero(t, headBranchReads.Load())
-		})
-
 		t.Run("changes は同じ変更が足した2つのデプロイブランチの env の plan の検査を、既存の検査に続けて宣言の順に両方出力する", func(t *testing.T) {
 			t.Parallel()
 			head := maps.Clone(newDeployHead)
@@ -255,12 +236,13 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, "run=[\"always\"]\n", string(got))
 		})
 
-		t.Run("poll は PR の木で外した検査を判定せず、run を待たない", func(t *testing.T) {
+		t.Run("poll は PR の木で外した検査に base で印があれば、名指して run を待たずに合格する", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, pollPR(t, repoOf(repoDecl, removedGoHead), nil, &out, headRun(1, "always", "success")))
+			require.NoError(t, pollPR(t, repoOf(removableDecl, removedGoHead), nil, &out, headRun(1, "always", "success")))
 			assert.Contains(t, out.String(), "| always | はい | はい | success（試行 1） | ✅ |")
 			assert.NotContains(t, out.String(), "| go |")
+			assert.Contains(t, out.String(), "⚠️ この Pull Request は検査 go を外します（base の宣言の理由: 使わない）")
 		})
 
 		t.Run("poll は走るべきでない検査の run が無ければ合格し、表を summary へ書く", func(t *testing.T) {
@@ -297,7 +279,24 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "| plan-qa | はい | はい | failure（試行 1） | ❌ |")
 		})
 
-		t.Run("changes は足した検査があり Pull Request の木の分岐の宣言の JSON が壊れていれば ErrDeclaration を返し、出力を作らない", func(t *testing.T) {
+		for name, head := range map[string]string{
+			"印の無い検査を外せば":       removedGoHead[checksdecl.File],
+			"印を足すのと外すのを一緒にしても": strings.Replace(removedGoHead[checksdecl.File], `"required": true}`, `"required": true, "removable": "使わない"}`, 1),
+		} {
+			t.Run("poll は"+name+"問い合わせずに errRemoved で名指す", func(t *testing.T) {
+				t.Parallel()
+				list, n := listSeq(t, runsQuery{}, runs())
+				api, _ := fakeAPI(list)
+				var out bytes.Buffer
+				err := runWith(prArgs("poll"), repoOf(repoDecl, map[string]string{checksdecl.File: head}).reader(), prEnv(t, "head"), &out, api, newFakeClock().clock())
+				require.ErrorIs(t, err, errRemoved)
+				require.ErrorContains(t, err, "go")
+				assert.Contains(t, out.String(), "## ci-gate")
+				assert.Equal(t, 0, *n)
+			})
+		}
+
+		t.Run("changes は Pull Request の木の分岐の宣言の JSON が壊れていれば ErrDeclaration を返し、出力を作らない", func(t *testing.T) {
 			t.Parallel()
 			head := maps.Clone(newDeployHead)
 			head[branchdecl.File] = "{"
@@ -335,6 +334,16 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			err := run([]string{"needs", "--decl-rev", "base"}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": `{"a": {"result": "success"}}`}), &out)
 			require.ErrorIs(t, err, errUsage)
+		})
+
+		t.Run("PR の木で paths と required を締めれば、その宣言で判定する", func(t *testing.T) {
+			t.Parallel()
+			loose := strings.Replace(repoDecl, `"scope": "tree", "required": true`, `"scope": "tree", "required": false`, 1)
+			strict := strings.Replace(repoDecl, `["**/*.go"]`, `["docs/**"]`, 1)
+			var out bytes.Buffer
+			err := pollPR(t, repoOf(loose, map[string]string{"docs/a.md": "x\n", checksdecl.File: strict}), nil, &out, headRun(1, "always", "success"), headRun(2, "go", "failure"))
+			require.ErrorIs(t, err, errFailed)
+			assert.Contains(t, out.String(), "| go | はい | はい | failure（試行 1） | ❌ |")
 		})
 
 		t.Run("PR の木で paths と required を緩めても base の宣言で判定する", func(t *testing.T) {
@@ -737,7 +746,7 @@ func Test_report(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			verdict := errFailed
-			err := report("", "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}, {Name: "b", State: stateOK, Result: "skipped"}}, verdict, &out)
+			err := report("", "ci-gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}, {Name: "b", State: stateOK, Result: "skipped"}}, verdict, &out)
 			require.ErrorIs(t, err, errFailed)
 			assert.Contains(t, out.String(), "| a | はい | はい | failure | ❌ |")
 			assert.Contains(t, out.String(), "| b | いいえ | いいえ | skipped | - |")
@@ -747,7 +756,7 @@ func Test_report(t *testing.T) {
 			t.Parallel()
 			summary := filepath.Join(t.TempDir(), "summary.md")
 			var out bytes.Buffer
-			err := report(summary, "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
+			err := report(summary, "ci-gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
 			require.ErrorIs(t, err, errFailed)
 			raw, err := os.ReadFile(summary)
 			require.NoError(t, err)
@@ -761,8 +770,8 @@ func Test_report(t *testing.T) {
 		t.Run("添える行を表の前に書く", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, report("", "gate", []row{{Name: "a", State: stateOK, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
-			assert.True(t, strings.HasPrefix(out.String(), "## gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
+			require.NoError(t, report("", "ci-gate", []row{{Name: "a", State: stateOK, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
+			assert.True(t, strings.HasPrefix(out.String(), "## ci-gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
 			assert.Equal(t, 1, strings.Count(out.String(), "取り除きに関わる: いいえ"))
 		})
 
@@ -771,14 +780,14 @@ func Test_report(t *testing.T) {
 			summary := filepath.Join(t.TempDir(), "summary.md")
 			require.NoError(t, os.WriteFile(summary, []byte("prev\n"), 0o600))
 			var out bytes.Buffer
-			err := report(summary, "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
+			err := report(summary, "ci-gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
 			require.ErrorIs(t, err, errFailed)
 			raw, err := os.ReadFile(summary)
 			require.NoError(t, err)
 			assert.Equal(t, "prev\n"+out.String(), string(raw))
 		})
 
-		for _, title := range []string{"gate", "line-gate"} {
+		for _, title := range []string{"ci-gate", "line-gate"} {
 			t.Run(title+" の成功の判定は summary に全体を書く", func(t *testing.T) {
 				t.Parallel()
 				summary := filepath.Join(t.TempDir(), "summary.md")
@@ -801,7 +810,7 @@ func Test_report(t *testing.T) {
 		t.Run("summary を開けなければ誤りにする", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			err := report(filepath.Join(t.TempDir(), "no", "dir"), "gate", nil, nil, &out)
+			err := report(filepath.Join(t.TempDir(), "no", "dir"), "ci-gate", nil, nil, &out)
 			require.ErrorIs(t, err, errWrite)
 			assert.NotErrorIs(t, err, errFailed)
 		})
@@ -819,7 +828,6 @@ func Test_mark(t *testing.T) {
 		"待っている":           {row{Required: true, State: statePending}, "⏳"},
 		"失敗":              {row{Required: true, State: stateFailed}, "❌"},
 		"起動していない":         {row{Required: true, State: stateNotMade}, "❌"},
-		"宛先が曖昧":           {row{Required: true, State: stateAmbiguous}, "❌"},
 		"状態を入れ忘れた行":       {row{Required: true}, "❌"},
 		"合否に数えない検査の失敗":    {row{State: stateFailed}, "-"},
 		"合否に数えない検査の合格":    {row{State: stateOK}, "-"},
@@ -851,7 +859,6 @@ func Test_advice(t *testing.T) {
 	}{
 		"run が失敗した":    {row{Required: true, State: stateFailed, RunID: 1}, "この gate も走り直してください"},
 		"run が起動していない": {row{Required: true, State: stateNotMade}, "この gate を走り直すと合格します"},
-		"宛先が曖昧":        {row{Required: true, State: stateAmbiguous, RunID: 1}, "閉じてから新しい commit を push"},
 	} {
 		t.Run(name+"なら、その一手だけを案内する", func(t *testing.T) {
 			t.Parallel()

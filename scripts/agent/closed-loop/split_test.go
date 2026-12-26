@@ -144,17 +144,17 @@ func Test_categoryRowFor(t *testing.T) {
 			// 30日前に閉じ、その14日の間（25日前）に同じ分類の Issue が作られた: 測って再発。
 			{Number: 2, State: "CLOSED", StateReason: reasonCompleted, CreatedAt: *at(35), ClosedAt: at(30)},
 			{Number: 3, State: "CLOSED", StateReason: reasonCompleted, CreatedAt: *at(25), ClosedAt: at(24)},
-			// 5日前に閉じた: まだ待ち。作られたのは #3 の close の14日の後なので、#3 の再発に数えない。
+			// 5日前に閉じた: まだ待ち。作られたのは #2 と #3 の close の14日より後なので、どちらも後の再発に数える。
 			{Number: 4, State: "CLOSED", StateReason: reasonCompleted, CreatedAt: *at(9), ClosedAt: at(5)},
 		}
-		r := categoryRowFor("bug", list, now)
-		assert.Equal(t, categoryRow{name: "bug", total: 4, open: 1, measured: 2, recurred: 1, waiting: 1}, r)
+		r := categoryRowFor("bug", list, period{from: *at(10), to: now})
+		assert.Equal(t, categoryRow{name: "bug", created: 1, total: 4, open: 1, measured: 2, recurred: 1, later: 2, waiting: 1}, r)
 	})
 
 	t.Run("Issue が無ければ件数はすべて0", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, categoryRow{name: "none"}, categoryRowFor("none", nil, now))
+		assert.Equal(t, categoryRow{name: "none"}, categoryRowFor("none", nil, period{to: now}))
 	})
 }
 

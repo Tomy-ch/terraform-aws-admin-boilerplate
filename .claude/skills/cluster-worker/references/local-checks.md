@@ -1,9 +1,11 @@
 # Local checks (worker)
 
 This is the detail of `/cluster-worker` §6. Which layer detects what is owned by ADR-0401 decision 4, and the tool
-assignment by ADR-0501 decision 4. What to run at minimum after changing Terraform is owned by `AGENTS.md` *Commands to
-use*. What is written here is how to choose checks in a cluster so that local load stays low while round trips through
-CI drop, and the pitfalls hit in this repository.
+assignment by ADR-0501 decision 4. What a change to Terraform passes before the merge is owned by `AGENTS.md` *Commands to
+use*. What is written here is what is left to run locally in a cluster, and the pitfalls hit in this repository.
+
+**Checks run in CI (`/cluster-worker` §6).** A line below that says how to run a check applies only when an exception there lets
+you run it. It is not a request to run it.
 
 **Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*). Even where a target is named below, the
 local run uses the ai- form. An ai- target prints nothing on success, so read findings and counts from
@@ -12,31 +14,30 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
 
 ## 1. Choosing
 
-- **Locally, check only what you changed, on the host.** Leave to CI the full lint and test runs (the whole of
-  `make tf-test`, `make tf-policy` and `make go-test`, the whole of `make tf-validate-test` and `make layer-check`), full
-  scans by the Security tools (`make checkov`, `make kics`, `make semgrep`, and others), and anything run through docker.
-  Do not run full tests locally when the load average is high.
-- To cut round trips, a PR that touches Terraform, IAM or Policy may first run `make tf-policy-eval`,
-  `make check-plan-expected` and `make layer-check` on the roots it touched, and Go may first run golangci-lint on the
-  changed packages (§4).
-- Run narrowly and locally where uncertainty is high (a newly written verdict, a fragile change). Push and let CI judge
-  what is almost certain to work (areas you did not touch, shape-only changes).
-- Narrow local go test with `-run` to the tests of the changed functions. Do not run a heavy package in full alongside
-  the packages that import it.
+- **Leave lint, tests and the Security tools to CI, for the changed parts too.** Uncertainty about a change is not a reason to
+  run them locally; push and read CI.
+- Two things stay local on what you changed: formatting that rewrites the files (`terraform fmt <file>`, `gofmt -w <file>`), and
+  `go build` of the changed packages, with its output under `tmp/`. The `-check` forms, `terraform validate` and lint are CI's, and
+  `go build` does not stand in for them.
+- To cut round trips, put changes that belong together into one push, and fix everything one CI run reports before the next push.
+- When CI fails, read the failed step's log first. If the log is not enough, run once, on the host, only what failed: one root for
+  Terraform and Policy, `-run` with the failed test for Go, the reported package for golangci-lint (§4).
 - `go test ... | tail` hides the exit code. Do not chain it into a commit with `&&`.
 
-## 2. Always run before handing back the head (light)
+## 2. Before handing back the head
 
-| Check | When |
+| Check | Where it runs |
 | --- | --- |
-| `make ai-md-lint RUNNER_MODE=host` | When you add or change a .md. It checks everything in seconds. A document that repeats sections of the same structure puts a distinguishing word in each heading (MD024) |
-| `typos --config .typos.toml` (whole repository) | Every time. Do not narrow the target. For fixture IDs, avoid English words cut off mid-spelling and use digits (typos reads them as typos) |
-| `make ai-editorconfig-check RUNNER_MODE=host` | Every time, right before commit. Indent HCL and JSON inside raw strings in Go tests with tabs (neither gofmt nor golangci checks them) |
-| `make ai-secret-scan RUNNER_MODE=host`, `make ai-trufflehog-scan RUNNER_MODE=host` | Before push (they also run in pre-push) |
-| The public-text scan (`/cluster-worker` §7) | Before publishing a PR body, a commit message, or a document |
+| Secret scans (`make secret-scan`, `make trufflehog-scan`) | Locally, in the pre-push hook. Do not run them a second time by hand |
+| The public-text scan (`/cluster-worker` §7) | Locally, before publishing a PR body, a commit message, or a document. CI does not run it |
+| md-lint, typos, editorconfig-check | CI |
 
-- When you pass the diff's files to editorconfig-check, exclude deleted files (`git diff --name-only --diff-filter=d`).
-- Running markdownlint-cli2 directly can fail with a mise error. Run it through the make entry point.
+Write so that the CI ones pass the first time:
+
+- A document that repeats sections of the same structure puts a distinguishing word in each heading (MD024).
+- For fixture IDs, avoid English words cut off mid-spelling and use digits (typos reads them as typos).
+- Indent HCL and JSON inside raw strings in Go tests with tabs (editorconfig-check fails them; neither gofmt nor golangci checks them).
+- Running markdownlint-cli2 directly can fail with a mise error. When you fix a failure, run it through the make entry point.
 
 ## 3. Generated files and declarations
 
@@ -51,8 +52,8 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
   that call it fail with it. Do not write another test's name as the reason in `t.Skip` (test-mapping fails it). The
   reason is "why this cannot be confirmed in this environment".
 - When you add a workflow, align in the same commit the job in `.github/egress.toml`, the bullfrog triple
-  (`make egress-apply` and `make egress-check`), and the channel in `.github/notify-channels.toml`, then run
-  `make actions-lint RUNNER_MODE=host`.
+  (`make egress-apply` and `make egress-check`), and the channel in `.github/notify-channels.toml`. CI runs
+  `make actions-lint`.
 - When a workflow trigger needs a new set of branches, add it to the sets in `scripts/repo/repo-settings`, generate with
   `make repo-settings-apply`, and add a row to the set table in the workflows README too.
 - Adding a job that calls a python tool on the host from CI needs the declarations job-tools-lint names (the uv and
@@ -72,10 +73,10 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
   cd scripts && GOWORK=off golangci-lint run --config ../.golangci.yaml <packages>
   ```
 
-- When you add a function to a package under `scripts/lib/`, run golangci-lint and go vet on every package that imports
-  it (contextcheck and others newly fail existing callers). Count the importers with
+- When you add a function to a package under `scripts/lib/`, existing callers can newly fail in CI's golangci-lint and go vet
+  (contextcheck and others). Before the push, list the importers and read whether they need the same change:
   `go -C scripts list -f '{{.ImportPath}} {{.Imports}}' ./...`.
-- Sonar's rules are outside golangci. Apply them before push. Solve false positives in code first, too.
+- Sonar's rules are outside golangci. Write to them before push. Solve false positives in code first, too.
   - If nested branches and loops look set to push cognitive complexity past 15, split the function.
   - Bring places where the same literal appears three or more times to zero. Adding to an existing literal so it appears
     a third time is also a new finding.
@@ -85,7 +86,7 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
     ```
 
 - Build tests of checks with fixtures in a temporary directory, not by reading real files (ADR-0702 decision 17).
-  Confirm the effect on the real tree by running that check's make entry point locally.
+  Confirm the effect on the real tree in the CI job that runs that check. If no job runs it yet, run its make entry point locally.
 - When you add a sentinel that fails when there are zero targets, create a way to add one correct target to the
   existing fixture, and pin the zero case separately with a bare fixture.
 - Forms that fix rather than suppress: for write and read paths, `os.Root` (`ReadFile` of `os.OpenRoot(dir)`); for
@@ -96,7 +97,9 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
   can leave that change out of the cache key and return `(cached)`. Use `-count=1` when you change the real file to
   confirm.
 - Even when you change only Terraform, Go tests in `scripts/` may read the Terraform source directly and check its shape
-  (`scripts/aws/tf-local` and others). Find the `*_test.go` naming the changed area with `rg -l` and run that package.
+  (`scripts/aws/tf-local` and others). Find the `*_test.go` naming the changed area with `rg -l` and read what shape it expects.
+  CI's Go Test does not start for every Terraform path. When the workflow's path conditions do not select your PR, run just that test
+  locally before `merge 可`.
 - Parallel subtests that create worktrees in one git repository can fail only with CI's newer git because the
   administrative names collide. Give each subtest its own repository.
 - If you make "cannot connect" with a closed httptest port, another parallel server can pick up that port. Use
@@ -104,7 +107,8 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
 - Releasing a flock with Close alone leaves the lock held while a child between fork and exec holds a copy of the fd.
   Call `LOCK_UN` before closing, and make the test deterministic by re-acquiring while keeping the child that holds the
   copy alive.
-- Reproduce flakiness that appears only on CI's Linux by looping `go test -count=N` in the golang alpine image (`-race`
+- Reproducing flakiness that appears only on CI's Linux takes many runs, which §6 of `/cluster-worker` does not allow; ask the lead
+  first. The way is looping `go test -count=N` in the golang alpine image (`-race`
   needs gcc, musl-dev and `CGO_ENABLED=1`).
 - When you put diagnostic text on CI's public surfaces (run logs, PR comments), treat git and gh stderr as subject to
   ADR-0602 decision 13 too. Do not output raw text; use the form of `scripts/lib/publicdiag`. Keep raw text only on the
@@ -161,20 +165,22 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
 
 ## 6. Terraform tests and the Security tools
 
-- When you add a required input, run **the callers' tests too**. Some env tests call a usecase directly with
+- When you add a required input, fix **the callers' tests too**. Some env tests call a usecase directly with
   `module { source = … }`, which root validate does not catch. Sweep them with
   `rg -l 'usecases/<usecase>"' -g '*.tftest.hcl'`.
-- When you add an input to a module inside a usecase, also run that module's own `tests/`. Sweep the ancestors' `tests/`
-  with `fd -t d '^tests$' usecases/<usecase>`, and name the directories you ran in the report.
-- When you add a Terraform file, run all four Security tools on only the directories you touched (Checkov, KICS, Trivy
+- When you add an input to a module inside a usecase, also fix that module's own `tests/`. Sweep the ancestors' `tests/`
+  with `fd -t d '^tests$' usecases/<usecase>`, confirm in CI's log that those directories ran, and
+  name them in the report.
+- When you add a Terraform file, confirm in CI that all four Security tools read it (Checkov, KICS, Trivy
   and semgrep of ADR-0501 decision 6). semgrep's rules come from the commit pinned by `.makefiles/security/semgrep.mk`.
 - checkov also parses `*.tftest.hcl`, and fails with "Parsing errors" (zero findings) on multi-line expressions,
   nested interpolations, and `%` of `format` inside interpolations in `error_message`. Make error_message a fixed
-  sentence or a simple one-line interpolation. When you change a tftest, run checkov once on that directory.
-- Confirm resource_order declarations with `make resource-order-check` and with a mutation that breaks the value.
+  sentence or a simple one-line interpolation.
+- CI runs `make resource-order-check` on resource_order declarations. Confirm that it can fail with a mutation that breaks the value (§7).
 
 ## 7. Mutation (a temporary rewrite to see a check fail)
 
+- CI does not run mutations, so they stay local. Run only the test that the mutation should fail, not the whole package or directory.
 - After the commit, apply it to a copy made with `git archive HEAD | tar -x -C <destination>`, and run serially. Do not apply
   it to the working tree and revert.
 - **Confirm with `git diff` that the mutation landed before reading the verdict.** A replacement tool can silently do

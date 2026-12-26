@@ -11,7 +11,8 @@
 
 ## 1. 「merge 可」を列に入れる前の照らし
 
-worker の報告を信じて列に入れない。読み直す。
+worker の「merge 可」が届く前に、自動の merge を仕掛けない。CI が緑になった後に、レビューの指摘が届くことがあるからである。届いた報告も、
+信じて列に入れない。読み直す。
 
 ```sh
 gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft,mergeable
@@ -20,7 +21,9 @@ gh pr checks <PR> --json name,state,link
 
 - **head の SHA が報告と一致する。** 違えば worker が後から push している。新しい head で報告し直させる。
 - **base が活きたリリース線である**（線を返す命令は `local.md` *名前*）。違えば列に入れない。次の線を切った直後に古い線へ残った
-  PR は付け替え（`local.md` *昇格*）、それ以外の base は所有者に上げる。昇格の PR は、この項に当てない。
+  PR は、`local.md` *昇格* が述べるとおりに付け替える。その節が付け替えを所有者に残すか、何も述べていなければ、所有者に
+  上げる。それ以外の base も所有者に上げる。その PR は、base を名指した答えが
+  あるときだけ、別の列に入れる。その列では、§2.2 と §2.3 を、活きたリリース線の代わりにその base で行う。検査に渡す値も同じである。昇格の PR は、この項に当てない。
 - **CI は取り直した一覧で読む。** 緑の数え方（取り消した sibling の run の扱いを含む）は `/cluster-worker` §3 が持つ。
 - **宣言の必須がその PR で報告されている。** PR の base が古いと、その後に足された検査が走っていない。いまの線で
   宣言された検査の名前（`local.md` *検査と負荷*）と、PR の check の名前を突き合わせる。path で選ばれずに skip されたものと、
@@ -33,6 +36,22 @@ gh pr checks <PR> --json name,state,link
   「省略と見積もり」の節の形でだけ受ける（`/cluster-worker` §5）。最後のレビューの後に足した commit（CI の直し、取り込みの
   解き方を含む）がレビューされている。取り込みや衝突の解消で機能・テストの意味を変える直しを積んでいたら、その直しだけを
   レビューに掛けさせてから merge する。記録が無ければ列に入れない。merge 済みで記録が無いものは事後レビューに回す。
+- **自動の PR（Dependabot など）には、その記録を書き「merge 可」を送る worker がいない。** 統括がその head の差分を全部読み、「省略と見積もり」を
+  見出しにした PR のコメントに記録を書く。head の SHA、何が変わったか、何を確かめたか、省いたスキルのそれぞれ、理由、見積もりを
+  書く。本文は自動の側が書き直すことがあるので、残る写しはコメントである。`AGENTS.md` が本文への記録を求める所では、本文にも
+  同じ記録を書き、merge の前に、残っていることと、その編集で CI が起動したなら緑であることを確かめる。厳しい規則 *Choice of reviews* が有効なら、その §3 をここにも当てる。コメントがレビューの記録と「merge 可」の報告の代わりになるのは、次がすべて成り立つときだけである。この節のほかの項は、そのまま当てる。
+  - PR と、その commit のすべてが、自動のものである。次の命令は `Bot` とその名前、続けて commit ごとの作者・committer・署名の確かめを出す。
+    順に、同じ bot、`web-flow` かその bot、`true` である。それ以外が出たら、その PR を先に両方のレビューに掛ける。
+
+    ```sh
+    gh api "repos/{owner}/{repo}/pulls/<PR>" --jq '"\(.user.type) \(.user.login)"'
+    gh api --paginate "repos/{owner}/{repo}/pulls/<PR>/commits" --jq '.[] | "\(.author.login) \(.committer.login) \(.commit.verification.verified)"'
+    ```
+
+  - 変更が、`/cluster-worker` §5 の意味で小さい。それ以外では、レビューを省く前に所有者に訊くと `AGENTS.md` *レビューの段取り* が
+    決めている。統括が読んだ結果を添えて訊き、PR とその head を名指した答えがあるときだけ列に入れる。答えが無ければ、worker に
+    両方のレビューを掛けさせる。
+  - head が、読んだときのままである。自動の側が PR を作り直したら、読み直して記録を書き直す。
 - **PR の bot のコメントを読む。** 道具は所見を check でなくコメントにだけ出すことがある（`local.md` *検査と負荷*）。
 - **公開の文面**（`/cluster-worker` §7）。決定の出どころの字面
   （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
@@ -43,6 +62,15 @@ gh pr checks <PR> --json name,state,link
     （§2.3）。
   - 承認を待っている PR は、承認が無いと CLEAN にならない。待つことのある PR と承認者は、`local.md` *名前* が挙げる。
     待っていたら、検査を通してから、その承認者に頼む。ready にした後で分かったときも同じである。統括が代わりに承認しない。
+  - **ruleset がスレッドの解決を求めるとき、未解決のレビューのスレッドが在ると、検査が全部緑でも PR は BLOCKED のままになりうる。**
+    次の命令は、未解決のスレッドの ID を1行ずつ出す。無いと言えるのは、何も出さず exit 0 で終わったときだけである。1件でも在れば
+    worker に返し、worker がスレッドごとに返事をして解決にする。
+
+    ```sh
+    Q='query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved}}}}}'
+    gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F pr=<PR> -f query="$Q" --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | .id'
+    ```
+
   - push の直後の `mergeStateStatus` は UNKNOWN を返すことがある。間を置いて読み直す。
 
 ## 2. 列を流す
@@ -57,7 +85,8 @@ gh pr checks <PR> --json name,state,link
 1本ずつ取り込み直して CI を待つと、本数分の CI の待ちが直列に積もる。代わりに、列の PR を手元で重ねて、組み合わせで
 壊れるものを merge の前に見つける。
 
-1. 活きたリリース線の先頭から、使い捨ての木（統括の worktree の下の detached の worktree か、`git archive` の写し）を作る。
+1. 活きたリリース線の先頭から、使い捨ての木（統括の worktree の下の detached の worktree か、clone）を作る。
+   次の段でその木に merge するので、自分の git のデータを持たない写しは使えない。
    この木から push しない。
 2. 列の PR の head を順に merge する。衝突した PR は列から外し、worker に取り込みを頼む。**理由が何でも、列から PR を
    抜いたら、その後に merge すると本文に書いた PR も抜き、残りだけで重ねた木を作り直す** —— 依存する PR が単独でも
@@ -69,10 +98,16 @@ gh pr checks <PR> --json name,state,link
 
 ### 2.3 続けて merge する
 
+- **merge のたびに、その前に、線に自分の検証が在れば、終わった run のうち最後の結果を読む（取り消された run は除く）。** 赤い間は、その直しだけを merge する。赤い線は昇格を止め、次の merge が何を壊したかも
+  隠すからである。
 - 取り込み直しなしで続けて merge する。ruleset が最新の base を求めない（`local.md` *名前*）間に限る。CI が終わっていない PR は待ち、fail か
   衝突した PR は飛ばして worker に返す。衝突は `mergeable` の CONFLICTING で読む。draft が CLEAN・UNSTABLE か
-  どうかは、ready にした後（下）でだけ判定する。その時点でどちらでもない PR も、飛ばして返す。ただし、承認だけを待つ PR は worker に返さず、承認者に頼む（§1）。取り消された sibling の
-  run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
+  どうかは、ready にした後（下）でだけ判定する。その時点でどちらでもない PR も、飛ばして返す。ただし、承認だけを待つ PR は承認者に頼み（§1）、
+  取り消された sibling の run は統括が扱う（`/cluster-lead` §4）。
+- **ruleset が最新の base を求めるときは、1本ずつ merge する。** 1本 merge するたびに、次の PR は base より遅れる。遅れている PR には、
+  最初の1本でも
+  `差し戻し（base の取り込み）` と返す。worker が base を取り込み、CI を待って、新しい head を報告し、その PR はもう一度 §1 を通る。
+  重ねた木は、この場合も先に作る値打ちがある。一緒に入れると壊れる PR が、待つ前に分かる。
 - **前の merge の後に、リポジトリ設定や environment が一時的に変えられていたら**、この merge の前に `local.md` *環境* の
   確かめを行う。
 - **merge の直前に PR を読み直し、照らした head に固定して merge する。** `--match-head-commit` が固定するのは head だけで、
@@ -117,9 +152,9 @@ gh pr checks <PR> --json name,state,link
   completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らされた worker が書く。
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して
   コメントする。
-- 合図の台帳を照らし、merge したらすぐ、渡した worker に `merge 済` を返す。worker はその返事で merge の時刻を打刻する。
+- 合図の台帳を照らし、merge したらすぐ、渡した worker に `merge 済` を返す。worker はその返事で merge の時刻を打刻し、
+  worktree の片付けを始める。次の担当を同じ worktree で続けるかも、その返事に書く。報告を受けたら、worktree を外す（`/cluster-bootstrap` §4）。
   昇格の結果は別に知らせる。
-- 新しく起票された issue を棚卸しして振り分ける（`/cluster-lead` §2.2）。
 
 ## 4. 待ちの仕掛け
 

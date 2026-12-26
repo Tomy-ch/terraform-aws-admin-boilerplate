@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,39 +62,36 @@ func Test_ghRepo(t *testing.T) {
 func Test_pending(t *testing.T) {
 	t.Parallel()
 	ws := []closedloop.Window{
-		{ID: "a", Closed: 0}, {ID: "b", Closed: 1}, {ID: "c", Closed: 1}, {ID: "d", Closed: 1}, {ID: "e", Closed: 1}, {ID: "f", Closed: 1, Resumes: 1},
-		{ID: "g", Closed: 1, Resumes: 1}, {ID: "h", Closed: 1, Resumes: 2},
+		{ID: "a", Closed: 0}, {ID: "b", Closed: 1}, {ID: "c", Closed: 1}, {ID: "d", Closed: 1}, {ID: "e", Closed: 1},
 	}
 	idx := map[string]indexEntry{
-		"c": {State: stateSent}, "d": {State: stateEmpty}, "e": {State: stateSending}, "f": {State: stateEmpty},
-		"g": {State: stateEmpty, Resumes: 1}, "h": {State: stateEmpty, Resumes: 1},
+		"c": {State: stateSent}, "d": {State: stateEmpty}, "e": {State: stateSending},
 	}
 	var ids []string
 	for _, w := range pending(ws, idx) {
 		ids = append(ids, w.ID)
 	}
-	assert.Equal(t, []string{"b", "e", "f", "h"}, ids, "empty と決めたときと開き直した回数が違う窓は、判定し直す")
+	assert.Equal(t, []string{"b", "e"}, ids)
 }
 
 func Test_decide(t *testing.T) {
 	t.Parallel()
-	none := map[string][]int64{}
 	fresh := time.Hour
 	for name, c := range map[string]struct {
 		s     summary
 		since time.Duration
 		want  verdict
 	}{
-		"打刻があれば送る":                      {summary{agent: "codex", marks: map[string][]int64{"commitAt": {1}}}, fresh, sendIt},
-		"発話があれば送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, prompts: 1}}, fresh, sendIt},
-		"ツールの失敗だけでも送る":                  {summary{agent: "claude", marks: none, counts: counts{known: true, toolFailures: 1}}, fresh, sendIt},
-		"中断だけでも送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, interrupts: 1}}, fresh, sendIt},
-		"ツールの呼び出しだけでも送る":                {summary{agent: "claude", marks: none, counts: counts{known: true, toolCalls: 1}}, fresh, sendIt},
-		"件数が分かってどれも0なら empty":           {summary{agent: "claude", marks: none, counts: counts{known: true}}, fresh, recordEmpty},
-		"Claude の transcript を読めなければ待つ": {summary{agent: "claude", marks: none}, fresh, retryLater},
-		"閉じてから7日の1ミリ秒前までは待つ":            {summary{agent: "claude", marks: none}, 7*24*time.Hour - time.Millisecond, retryLater},
-		"閉じてから7日ちょうどで待たずに empty":        {summary{agent: "claude", marks: none}, 7 * 24 * time.Hour, recordEmpty},
-		"打刻の無い Codex の窓は empty":         {summary{agent: "codex", marks: none}, fresh, recordEmpty},
+		"打刻があれば送る":                      {summary{agent: "codex", marked: true}, fresh, sendIt},
+		"発話があれば送る":                      {summary{agent: "claude", counts: counts{known: true, prompts: 1}}, fresh, sendIt},
+		"ツールの失敗だけでも送る":                  {summary{agent: "claude", counts: counts{known: true, toolFailures: 1}}, fresh, sendIt},
+		"中断だけでも送る":                      {summary{agent: "claude", counts: counts{known: true, interrupts: 1}}, fresh, sendIt},
+		"ツールの呼び出しだけでも送る":                {summary{agent: "claude", counts: counts{known: true, toolCalls: 1}}, fresh, sendIt},
+		"件数が分かってどれも0なら empty":           {summary{agent: "claude", counts: counts{known: true}}, fresh, recordEmpty},
+		"Claude の transcript を読めなければ待つ": {summary{agent: "claude"}, fresh, retryLater},
+		"閉じてから7日の1ミリ秒前までは待つ":            {summary{agent: "claude"}, 7*24*time.Hour - time.Millisecond, retryLater},
+		"閉じてから7日ちょうどで待たずに empty":        {summary{agent: "claude"}, 7 * 24 * time.Hour, recordEmpty},
+		"打刻の無い Codex の窓は empty":         {summary{agent: "codex"}, fresh, recordEmpty},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -102,19 +100,13 @@ func Test_decide(t *testing.T) {
 	}
 }
 
-func Test_report(t *testing.T) {
-	t.Parallel()
-	st := newRepo(t)
-	closedWindow(t, st, "s1", workTranscript(t))
-	var out bytes.Buffer
-	require.NoError(t, report(st, loadConfig(t, st), &out))
-	assert.Contains(t, out.String(), "closed-loop: 窓 w")
-	assert.Contains(t, out.String(), "- ツールの失敗: 1")
-	assert.NotContains(t, out.String(), "secret prompt")
-	assert.NoFileExists(t, filepath.Join(st.Root, indexFile))
-	ws, err := st.Windows()
-	require.NoError(t, err)
-	assert.False(t, ws[0].Frozen, "report は窓を凍結しない")
+// putStaged は、閉じた窓の間（t0 の33分後）の段 name の打刻を、中身 body で一時的に置きます。
+func putStaged(t *testing.T, st closedloop.Store, name, body string) {
+	t.Helper()
+	dir := filepath.Join(st.Repo, "tmp/closed-loop/staged/session.claude.s1")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	file := fmt.Sprintf("%d.%s.0a", t0.Add(33*time.Minute).UnixMilli(), name)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600))
 }
 
 func Test_send(t *testing.T) {
@@ -193,7 +185,7 @@ func Test_send(t *testing.T) {
 		f := newFake()
 		f.issues = []map[string]any{
 			{"number": 70, "body": "前に " + id + " に触れた別の Issue"},
-			{"number": 77, "body": marker(id) + "\n## 窓\n"},
+			{"number": 77, "body": marker(id) + "\n## 窓\n\n- 窓: `" + id + "`\n"},
 		}
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		assert.Empty(t, f.creates())
@@ -225,17 +217,14 @@ func Test_send(t *testing.T) {
 		long.Now = func() time.Time { return t0 }
 		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
 		require.NoError(t, long.OnEvent(ev, false))
-		require.NoError(t, long.Mark("commitAt"))
-		long.Now = func() time.Time { return t0.Add(1_000_000 * time.Minute) }
+		require.NoError(t, long.Mark("s1", "commitAt"))
+		long.Now = func() time.Time { return t0.Add(20_000_000 * time.Minute) }
 		ev.Kind = closedloop.EventSessionEnd
 		require.NoError(t, long.OnEvent(ev, false))
 		f := newFake()
-		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errBody, "長さの7桁は形の外")
+		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errBody, "段の間の10桁の秒数は形の外")
 		assert.Empty(t, f.creates())
 		assert.Empty(t, indexOf(t, st))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		assert.False(t, ws[0].Frozen, "送らない窓は凍結しない")
 	})
 	t.Run("transcript の ARN・profile・利用者名は、gh が受け取る本文に出ない", func(t *testing.T) {
 		t.Parallel()
@@ -321,76 +310,32 @@ func Test_send(t *testing.T) {
 		defer release()
 		require.ErrorIs(t, send(st, loadConfig(t, st), newFake().run, &bytes.Buffer{}), errLocked)
 	})
-	t.Run("次の回まで待つ窓は凍結せず、resume で同じ窓が続く", func(t *testing.T) {
+	t.Run("一時的に置いた打刻を、窓へ移してから送り、置いた場所のパスは本文にも記録にも出さない", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup", Transcript: filepath.Join(t.TempDir(), "none.jsonl")}
-		require.NoError(t, st.OnEvent(ev, false))
-		ev.Kind = closedloop.EventSessionEnd
-		require.NoError(t, st.OnEvent(ev, false))
+		closedWindow(t, st, "s1", workTranscript(t))
+		repo, err := filepath.EvalSymlinks(st.Repo)
+		require.NoError(t, err)
+		putStaged(t, st, "planApprovedAt", "-\t-\n\n"+repo+"\n")
 		f := newFake()
-		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
-		assert.Empty(t, f.creates())
-		ev.Kind, ev.Source = closedloop.EventSessionStart, "resume"
-		require.NoError(t, st.OnEvent(ev, false))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		require.Len(t, ws, 1)
-		assert.False(t, ws[0].Frozen)
-		assert.Zero(t, ws[0].Closed)
-	})
-	t.Run("empty と決めた窓も凍結せず、resume で伸びて閉じ直したら判定し直して送る", func(t *testing.T) {
-		t.Parallel()
-		st := newRepo(t)
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
-		at := func(m int) closedloop.Store {
-			c := st
-			c.Now = func() time.Time { return t0.Add(time.Duration(m) * time.Minute) }
-			return c
-		}
-		require.NoError(t, at(0).OnEvent(ev, false))
-		ev.Kind = closedloop.EventSessionEnd
-		require.NoError(t, at(10).OnEvent(ev, false))
-		f := newFake()
-		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		require.Len(t, ws, 1)
-		id := ws[0].ID
-		assert.Equal(t, map[string]indexEntry{id: {State: stateEmpty}}, indexOf(t, st))
-		assert.False(t, ws[0].Frozen)
-		ev.Kind, ev.Source = closedloop.EventSessionStart, "resume"
-		require.NoError(t, at(20).OnEvent(ev, false))
-		require.NoError(t, at(30).Mark("commitAt"))
-		ev.Kind = closedloop.EventSessionEnd
-		require.NoError(t, at(40).OnEvent(ev, false))
-		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
-		ws, err = st.Windows()
-		require.NoError(t, err)
-		require.Len(t, ws, 1, "resume で同じ窓が続く")
-		assert.Equal(t, map[string]indexEntry{id: {State: stateSent, Issue: 101}}, indexOf(t, st))
+		var log bytes.Buffer
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &log))
 		require.Len(t, f.bodies, 1)
-		assert.Contains(t, strings.Split(f.bodies[0], "\n"), "- commitAt: 30", "開き直した後の打刻が本文に入る")
+		assert.Contains(t, f.bodies[0], "{from: openedAt, to: planApprovedAt, sec: 1980}")
+		assertNoLeak(t, f.bodies[0], f.calls, []string{repo, st.Repo})
+		assert.NotContains(t, log.String(), repo)
 	})
-	t.Run("開き直した後も empty の窓は、そのときの回数を索引に持ち、凍結しない", func(t *testing.T) {
+	t.Run("移せない一時置きは記録に残し、窓は送る", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
-		require.NoError(t, st.OnEvent(ev, false))
-		ev.Kind = closedloop.EventSessionEnd
-		require.NoError(t, st.OnEvent(ev, false))
-		ev.Kind, ev.Source = closedloop.EventSessionStart, "resume"
-		require.NoError(t, st.OnEvent(ev, false))
-		ev.Kind = closedloop.EventSessionEnd
-		require.NoError(t, st.OnEvent(ev, false))
+		closedWindow(t, st, "s1", workTranscript(t))
+		putStaged(t, st, "planApprovedAt", "/secret/path")
 		f := newFake()
-		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		require.Len(t, ws, 1)
-		assert.Equal(t, map[string]indexEntry{ws[0].ID: {State: stateEmpty, Resumes: 1}}, indexOf(t, st))
-		assert.False(t, ws[0].Frozen)
-		assert.Empty(t, f.creates())
+		var log bytes.Buffer
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &log))
+		assert.Len(t, f.creates(), 1)
+		assert.Contains(t, log.String(), closedloop.ErrStaged.Error())
+		assert.NotContains(t, log.String(), "secret")
 	})
 	t.Run("スラッシュコマンドとその出力だけの窓は送らずに empty と記録する", func(t *testing.T) {
 		t.Parallel()
@@ -413,36 +358,6 @@ func Test_send(t *testing.T) {
 		assert.Equal(t, map[string]indexEntry{ws[0].ID: {State: stateEmpty}}, indexOf(t, st))
 		assert.Empty(t, f.creates())
 	})
-	t.Run("送り始めて作れなかった窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
-		t.Parallel()
-		st := newRepo(t)
-		closedWindow(t, st, "s1", workTranscript(t))
-		f := newFake()
-		f.createErr = true
-		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errSend)
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "resume"}
-		require.NoError(t, st.OnEvent(ev, false))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		require.Len(t, ws, 2)
-		assert.True(t, ws[0].Frozen)
-		assert.Equal(t, stateSending, indexOf(t, st)[ws[0].ID].State)
-		assert.Zero(t, ws[1].Closed)
-	})
-	t.Run("送った窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
-		t.Parallel()
-		st := newRepo(t)
-		closedWindow(t, st, "s1", workTranscript(t))
-		require.NoError(t, send(st, loadConfig(t, st), newFake().run, &bytes.Buffer{}))
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "resume"}
-		require.NoError(t, st.OnEvent(ev, false))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		require.Len(t, ws, 2)
-		assert.True(t, ws[0].Frozen)
-		assert.NotZero(t, ws[0].Closed)
-		assert.Zero(t, ws[1].Closed)
-	})
 }
 
 func Test_sender_one(t *testing.T) {
@@ -451,36 +366,6 @@ func Test_sender_one(t *testing.T) {
 		t.Helper()
 		return sender{st: st, cfg: loadConfig(t, st), run: f.run, repo: "someone/downstream", labels: f.labels, idx: map[string]indexEntry{}, log: &bytes.Buffer{}}
 	}
-	t.Run("数えた後に resume で開き直された窓は、閉じ直していても送らず凍結もせず、次の回に伸びた分ごと1件送る", func(t *testing.T) {
-		t.Parallel()
-		st := newRepo(t)
-		closedWindow(t, st, "s1", workTranscript(t))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		// 時計を窓が閉じた時刻に止め、閉じ直した時刻を数えた時点と同じにする。
-		same := st
-		same.Now = func() time.Time { return t0.Add(60 * time.Minute) }
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "resume"}
-		require.NoError(t, same.OnEvent(ev, false))
-		require.NoError(t, same.Mark("prOpenedAt"))
-		ev.Kind = closedloop.EventSessionEnd
-		require.NoError(t, same.OnEvent(ev, false))
-		now, err := st.Windows()
-		require.NoError(t, err)
-		require.Equal(t, ws[0].Closed, now[0].Closed)
-		f := newFake()
-		sd := newSender(t, st, f)
-		require.NoError(t, sd.one(ws[0]), "数えた時点の窓")
-		assert.Empty(t, f.creates())
-		assert.Empty(t, indexOf(t, st))
-		now, err = st.Windows()
-		require.NoError(t, err)
-		require.Len(t, now, 1)
-		assert.False(t, now[0].Frozen)
-		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
-		require.Len(t, f.bodies, 1)
-		assert.Contains(t, strings.Split(f.bodies[0], "\n"), "- prOpenedAt: 60", "開き直した後の打刻が本文に入る")
-	})
 	t.Run("打刻の無い Codex の窓は送らずに empty と記録する", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
@@ -547,34 +432,6 @@ func Test_sender_one(t *testing.T) {
 		require.NoError(t, sd.one(ws[0]))
 		assert.Equal(t, map[string]indexEntry{id: {State: stateSending}}, sd.idx)
 		assert.Empty(t, f.creates())
-	})
-	t.Run("開いている窓は送らない", func(t *testing.T) {
-		t.Parallel()
-		st := newRepo(t)
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup"}
-		require.NoError(t, st.OnEvent(ev, false))
-		ws, err := st.Windows()
-		require.NoError(t, err)
-		f := newFake()
-		require.NoError(t, newSender(t, st, f).one(ws[0]))
-		assert.Empty(t, f.creates())
-		assert.Empty(t, indexOf(t, st))
-		now, err := st.Windows()
-		require.NoError(t, err)
-		assert.Zero(t, now[0].Closed)
-		assert.False(t, now[0].Frozen)
-	})
-	t.Run("凍結できない誤りは握り潰さず、Issue も索引も作らない", func(t *testing.T) {
-		t.Parallel()
-		src := newRepo(t)
-		closedWindow(t, src, "s1", workTranscript(t))
-		ws, err := src.Windows()
-		require.NoError(t, err)
-		st := newRepo(t)
-		f := newFake()
-		require.ErrorIs(t, newSender(t, st, f).one(ws[0]), closedloop.ErrStore, "置き場に無い窓")
-		assert.Empty(t, f.creates())
-		assert.Empty(t, indexOf(t, st))
 	})
 	t.Run("作った Issue が送り先の外を指せば誤り", func(t *testing.T) {
 		t.Parallel()
@@ -725,7 +582,7 @@ func Test_sender_prepare(t *testing.T) {
 		s, v, err := sd.prepare(ws[0])
 		require.NoError(t, err)
 		assert.Equal(t, sendIt, v)
-		assert.NotEmpty(t, s.marks)
+		assert.True(t, s.marked)
 	})
 	t.Run("送らない窓は、本文が形に当たらない長さでも確かめずに verdict だけ返す", func(t *testing.T) {
 		t.Parallel()
@@ -734,7 +591,7 @@ func Test_sender_prepare(t *testing.T) {
 		long.Now = func() time.Time { return t0 }
 		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
 		require.NoError(t, long.OnEvent(ev, false))
-		long.Now = func() time.Time { return t0.Add(1_000_000 * time.Minute) }
+		long.Now = func() time.Time { return t0.Add(20_000_000 * time.Minute) }
 		ev.Kind = closedloop.EventSessionEnd
 		require.NoError(t, long.OnEvent(ev, false))
 		ws, err := st.Windows()
@@ -751,8 +608,8 @@ func Test_sender_prepare(t *testing.T) {
 		long.Now = func() time.Time { return t0 }
 		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
 		require.NoError(t, long.OnEvent(ev, false))
-		require.NoError(t, long.Mark("commitAt"))
-		long.Now = func() time.Time { return t0.Add(1_000_000 * time.Minute) }
+		require.NoError(t, long.Mark("s1", "commitAt"))
+		long.Now = func() time.Time { return t0.Add(20_000_000 * time.Minute) }
 		ev.Kind = closedloop.EventSessionEnd
 		require.NoError(t, long.OnEvent(ev, false))
 		ws, err := st.Windows()

@@ -55,7 +55,7 @@ const linesFixture = `{
     }
   },
   "rules": [
-    {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate", "integration_id": 15368}]}}
+    {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate", "integration_id": 15368}]}}
   ],
   "bypass_actors": []
 }

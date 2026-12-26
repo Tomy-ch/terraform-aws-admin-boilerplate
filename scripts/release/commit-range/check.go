@@ -24,14 +24,17 @@ type commitRange struct {
 // stdin は、起点から届かず終点から届く commit を、git rev-list --stdin の形で表します。
 func (r commitRange) stdin() string { return "^" + r.fromSHA + "\n" + r.toSHA + "\n" }
 
-// noCommits は、範囲の commit が0件であることを、渡された rev を添えて返します。
 func (r commitRange) noCommits() error {
 	return xerrors.Wrapf(errNoCommits, "base=%s head=%s", r.from, r.to)
 }
 
-// runCheck は、範囲の merge でない commit を数えて w へ出します。0件は errNoCommits です。
+// runCheck は、範囲の merge でない commit を数えて w へ出します。0件は errNoCommits です。-allow-empty が在れば、両端が commit へ
+// 解決できた範囲の0件を、件数を出したうえで errEmptyRange にします。
 func runCheck(args []string, w io.Writer, tool toolFunc, env envFunc, root string) error {
-	r, err := parseRange("check", args, w, tool, env, root)
+	var allowEmpty bool
+	r, err := parseRange("check", args, w, tool, env, root, func(f *flag.FlagSet) {
+		f.BoolVar(&allowEmpty, "allow-empty", false, "両端が解決できた範囲の0件を、失敗と分けた終了コードで返す（push の前の検査）")
+	})
 	if err != nil {
 		return err
 	}
@@ -39,20 +42,27 @@ func runCheck(args []string, w io.Writer, tool toolFunc, env envFunc, root strin
 	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if n == 0 && !allowEmpty {
 		return r.noCommits()
 	}
 	fmt.Fprintf(w, "検査対象: %d commit (%s..%s)\n", n, r.from, r.to)
+	if n == 0 {
+		return errEmptyRange
+	}
 
 	return nil
 }
 
-// parseRange は、サブコマンド name の引数 -from と -to を読み、root のリポジトリで commit へ解決します。
-func parseRange(name string, args []string, w io.Writer, tool toolFunc, env envFunc, root string) (commitRange, error) {
+// parseRange は、サブコマンド name の引数 -from と -to を読み、root のリポジトリで commit へ解決します。extra は、サブコマンドだけの
+// flag を足します。
+func parseRange(name string, args []string, w io.Writer, tool toolFunc, env envFunc, root string, extra ...func(*flag.FlagSet)) (commitRange, error) {
 	fset := flag.NewFlagSet("commit-range "+name, flag.ContinueOnError)
 	fset.SetOutput(w)
 	from := fset.String("from", "", "範囲の起点（ベースの先端）")
 	to := fset.String("to", "", "範囲の終点")
+	for _, add := range extra {
+		add(fset)
+	}
 	if err := fset.Parse(args); err != nil {
 		return commitRange{}, xerrors.Wrapf(errUsage, "%v", err)
 	}

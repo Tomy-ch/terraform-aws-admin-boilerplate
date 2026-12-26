@@ -27,22 +27,24 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 
 ## 2. Commits
 
-- `/commit` creates each commit with `--no-verify` and runs the whole hook set once at the end (its verification step). In a cluster,
-  when the owner has a standing answer, do not run that step (`/cluster-bootstrap` §2). In a single window, run it as the
-  `/commit` procedure says.
+- **`local.md` *Checks and load* sets whether commits run the hooks**, merge commits included. Use `--no-verify` on a
+  commit only where that section says so. Where it says nothing, commit without `--no-verify`. In a cluster, do not run a verification step at
+  the end of `/commit`, where it has one (`/cluster-worker` §6). In a single window, follow the `/commit` procedure. None of this touches the push (§3).
 - **Do not put an issue number right after the subject prefix.** `Fix: #N` is read as a closing keyword, and the issue
   closes on merge into the default branch. Move the number to the end ("Fix: …の…（#N）"). Do not write `Closes #N` in
   the commit body either; write `Refs #N`. Only `Closes` in the PR body closes an issue.
 - Keep the default subject for a merge commit that merges in the release line
-  (`git commit --no-verify --no-edit`). The commit message check rejects a home-made subject such as `Merge: …` as a type. Put extra
+  (`git commit --no-edit`). The commit message check rejects a home-made subject such as `Merge: …` as a type. Put extra
   fixes made inside the merge in the body, or in a separate typed commit.
 - **`git mv` puts the move in the index, and a plain `git commit` takes the whole index.** If you `git add` another path and
   commit while a move is staged, the move goes into that commit too. When you split commits by path, use
   `git commit -- <paths>`, and stage a move right before its own commit.
 - Do not amend even when a commit body contains a mistake. Write the correct fact in the PR body.
 - If a value that must not go in (a secret-shaped value, a shape that would need a suppression) gets into an unpushed
-  branch, cut a new branch from the same base and restack by role with `git checkout <old> -- <paths>` or
-  `git cherry-pick -n`. Before deleting the old one, confirm that `git diff <old> <new>` is empty and that the old
+  branch, cut a new branch from the same base and restack by role with
+  `git restore --source=<old> -- <paths>` or `git cherry-pick -n`. `git restore` changes the working tree only, so run
+  `git add -- <paths>` right after it; without that, a file that is new in the old branch stays out of the commit with no error.
+  Before deleting the old one, confirm that `git diff <old> <new>` is empty and that the old
   branch is not on origin. The full-history secret scan reads all local refs, so it never reaches zero while the old
   branch remains.
 - **Do not commit build output.** `go build` without `-o` leaves its binary in the current directory; write it under `tmp/`.
@@ -54,14 +56,17 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 ## 3. Push
 
 - Push with `git push -u origin <branch>`, with the setting for hooks in `local.md` *Checks and load*.
+- **That section also decides whether the push hooks run locally or are left to CI.** When they are left to CI, run by
+  hand, before every push, every secret scan that the push hooks hold, read their exit codes, and write each command and its result in the report. That
+  section names them; when it names none, or fewer than the hooks hold, do not push; tell the lead. No setting lets a push go out without them.
 - **Merge in the release line before the push, and confirm `mergeable` once the PR exists** (after `/submit-pr` opens it, and
   after each later push). A PR that conflicts with its base does
   not start `pull_request` workflows, so its check list stays at zero — that is not "still waiting". Read it with
   `gh pr view <PR> --json mergeable,mergeStateStatus`. If it is CONFLICTING, merge in (§6) and push again.
 - **When pre-push fails, keep the log before retrying.** Run
   `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1`, read which stage failed, then retry. Getting it through
-  without knowing why is indistinguishable from skipping the check. In the report, state that you used neither
-  `--no-verify` nor `LEFTHOOK=0`, and give the log path.
+  without knowing why is indistinguishable from skipping the check. Where the hooks run locally, state in the
+  report that you used neither `--no-verify` nor `LEFTHOOK=0`, and give the log path.
 - If it fails on something that `local.md` *Environment* lists, tell the lead.
 - When deleting a remote branch, follow `local.md` *Workspace*.
 
@@ -117,6 +122,8 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 
 ## 6. Merging in the release line
 
+- The line to merge in is the base of that PR (`gh pr view <PR> --json baseRefName`); before the PR exists, it is the base the
+  PR will have: the live release line, or the base the owner gave.
 - Merge it in (do not rebase). Resolve conflicts with `/resolve-merge`. Do not fix generated files by hand; regenerate
   them.
 - When a PR conflicts with an earlier PR in the batch and becomes DIRTY, the lead asks you to merge in.
@@ -129,9 +136,10 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 - When you want to split your own fixes into a separate commit in the middle of a merge, do not unstage them with
   `git restore --staged` (the merged-in side's content of that file drops out of the merge commit). Commit the merge
   with the resolution only, and add the fixes after.
-- When a table on one long line conflicts, bring up the three versions with `git checkout --conflict=diff3`, split them
-  at punctuation, and run `git merge-file`; this often resolves it mechanically. Do not use NUL as the split marker
-  (the file is treated as binary).
+- When a table on one long line conflicts, bring up the three versions with `git checkout --conflict=diff3` (where that
+  cannot be used, write them out with `git show :1:<path>`, `:2:<path>` and `:3:<path>`; when one of
+  them does not exist, a side added or deleted the file, so leave it to `/resolve-merge`), split them at punctuation, and run
+  `git merge-file`; this often resolves it mechanically. Do not use NUL as the split marker (the file is treated as binary).
 - For a generated or resolved file that conflicts, follow `local.md` *Files to regenerate*.
 - Even without a conflict, search with `rg` whether the new entry points or tests you merged in read what your PR removed
   (declaration fields, fixtures, addresses).

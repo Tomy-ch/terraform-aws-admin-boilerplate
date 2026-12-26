@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,7 +19,6 @@ import (
 const runsPerPage = 100
 
 var (
-	// errRunsAPI は、workflow runs の API から読めないことを表す。
 	errRunsAPI = xerrors.New("workflow runs の API から読めません")
 	// errRateLimited は、API が rate limit で拒んだか、残りが閾値を切ったことを表す。
 	errRateLimited = xerrors.New("workflow runs の API の rate limit で待ちます")
@@ -28,7 +28,7 @@ var (
 	errTransient = xerrors.New("GitHub の API の一時的な失敗です")
 )
 
-// wfRun は、workflow の run 1つのうち、gate が読む値。ID は、同じ workflow のファイルの run のうち最も新しいものを選ぶのにだけ使う。
+// wfRun の新旧を同じ workflow のファイルの中で比べるときは、ID の大きい方を新しい run とする。
 type wfRun struct {
 	ID         int64     `json:"id"`
 	Path       string    `json:"path"`
@@ -40,21 +40,10 @@ type wfRun struct {
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
 	HTMLURL    string    `json:"html_url"`
+	// DisplayTitle は、Pull Request の検査として数える条件の1つとして [checktriggers.ParseTitle] で照らす。
+	DisplayTitle string `json:"display_title"`
 	// HeadRepository は、head のブランチを持つリポジトリ。fork の Pull Request では fork の側。
 	HeadRepository repoRef `json:"head_repository"`
-	// PullRequests は、run に結び付いた Pull Request。同じ head を別の宛先へ出した Pull Request の run を分けるのに使う。
-	PullRequests *[]runPull `json:"pull_requests"`
-	// ambiguous は、宛先で照らした run が、別の宛先の Pull Request にも結び付くか、どの Pull Request にも結び付かないこと。
-	// latestRuns が付ける。
-	ambiguous bool
-}
-
-// pulls は、r に結び付いた Pull Request の並びを返す。
-func (r wfRun) pulls() []runPull {
-	if r.PullRequests == nil {
-		return nil
-	}
-	return *r.PullRequests
 }
 
 // repoRef は、API の応答のリポジトリのうち、gate が読む値。消えたリポジトリでは零。
@@ -62,21 +51,11 @@ type repoRef struct {
 	ID int64 `json:"id"`
 }
 
-// runPull は、run に結び付いた Pull Request のうち、gate が読む値。
-type runPull struct {
-	Base struct {
-		Ref string `json:"ref"`
-	} `json:"base"`
-}
-
-// runsQuery は、問い合わせる run の条件。branch が空なら、ブランチで絞らない。base が空でなければ、宛先が base の
-// Pull Request に結び付いた run と、どの Pull Request にも結び付かない run を候補にし、別の宛先の Pull Request だけに
-// 結び付いた run は数えない。
+// runsQuery は、問い合わせる run の条件。branch が空なら、ブランチで絞らない。
 type runsQuery struct {
 	headSHA string
 	event   string
 	branch  string
-	base    string
 }
 
 // rateInfo は、応答の rate limit の残り。remaining が負なら、応答が値を持たなかった。
@@ -106,18 +85,16 @@ type runsLister func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error
 // runCreated は、ID の workflow run が作られた時刻を返す。
 type runCreated func(ctx context.Context, id int64) (time.Time, error)
 
-// runsAPI は、gate が使う GitHub の API。
 type runsAPI struct {
 	list    runsLister
 	created runCreated
-	pulls   pullsLister
+	pull    pullReader
 	jobs    jobsLister
 }
 
-// ghAPI は、GitHub の REST API を読む runsAPI を返す。base は API の URL、repo は owner/name。
-func ghAPI(client *http.Client, base, repo, token string) runsAPI {
-	repoURL := strings.TrimSuffix(base, "/") + "/repos/" + repo
-	root := repoURL + "/actions/runs"
+// ghAPI は、GitHub の API を読む runsAPI を返す。base は REST の、graphql は GraphQL の URL、repo は owner/name。
+func ghAPI(client *http.Client, base, graphql, repo, token string) runsAPI {
+	root := strings.TrimSuffix(base, "/") + "/repos/" + repo + "/actions/runs"
 	return runsAPI{
 		list: func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
 			return ghRuns(ctx, client, root, token, q)
@@ -125,8 +102,8 @@ func ghAPI(client *http.Client, base, repo, token string) runsAPI {
 		created: func(ctx context.Context, id int64) (time.Time, error) {
 			return ghRunCreated(ctx, client, root, token, id)
 		},
-		pulls: func(ctx context.Context, owner, branch string) ([]listedPull, error) {
-			return ghPulls(ctx, client, repoURL, token, owner, branch)
+		pull: func(ctx context.Context, number int) (pullState, error) {
+			return ghPull(ctx, client, graphql, repo, token, number)
 		},
 		jobs: func(ctx context.Context, id int64, attempt int) ([]runJob, int, error) {
 			return ghJobs(ctx, client, root, token, id, attempt)
@@ -209,7 +186,7 @@ func ghRunsPage(ctx context.Context, client *http.Client, root, token string, q 
 }
 
 // checkRun は、run が判定に要る値をすべて持つかを確かめる。完了した run は結論も、ブランチで照らすとき（byBranch）は
-// head_branch も要る。pull_requests の欠落は、鮮度で絞った後に latestRuns が宛先の曖昧として扱う。
+// head_branch も要る。
 func checkRun(r wfRun, byBranch bool) error {
 	var missing []string
 	for _, f := range []struct {
@@ -254,10 +231,14 @@ func ghRunCreated(ctx context.Context, client *http.Client, root, token string, 
 	return parsed.CreatedAt, nil
 }
 
-// ghGet は、u を GET して本文と rate limit の残りを返す。403・429 で Retry-After か残り0を持つ応答は rateLimitedError、
-// ほかの 2xx でない応答は errRunsAPI にする。届かない・本文が切れた・5xx・待ち時間の分からない 429 は [transient] を付ける。
 func ghGet(ctx context.Context, client *http.Client, u, token string) ([]byte, rateInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	return ghSend(ctx, client, http.MethodGet, u, token, nil)
+}
+
+// ghSend は、u へ method で payload を送り、本文と rate limit の残りを返す。403・429 で Retry-After か残り0を持つ応答は rateLimitedError、
+// ほかの 2xx でない応答は errRunsAPI にする。届かない・本文が切れた・5xx・待ち時間の分からない 429 は [transient] を付ける。
+func ghSend(ctx context.Context, client *http.Client, method, u, token string, payload []byte) ([]byte, rateInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(payload))
 	if err != nil {
 		return nil, rateInfo{remaining: -1}, xerrors.Wrapf(errRunsAPI, "%v", err)
 	}

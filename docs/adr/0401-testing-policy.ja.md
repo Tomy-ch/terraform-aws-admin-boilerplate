@@ -73,7 +73,7 @@ Infrastructure as Codeでは、構文的に正しいことと、期待するイ�
    | 契機 | 実行するレイヤー |
    | --- | --- |
    | Pull Request | Static Analysis / Contract Test / Policy Test / Unit Test |
-   | 定期実行（nightly等） | Pull Request と同じ4層 |
+   | 選んだ ref への手動の起動 | Pull Request と同じ4層 |
 
    Integration Test と E2E Test を走らせる契機を持たない（決定5）。plan は Pull Request と昇格の Pull Request で、apply はデプロイブランチへの merge の後で、drift の検出は定期実行で行う（ADR-0601）。
 
@@ -132,7 +132,7 @@ Infrastructure as Codeでは、構文的に正しいことと、期待するイ�
 ## 保証範囲
 
 - 保証すること: サポート対象ユースケースについて、公開契約・security invariant・導出ロジックが、それぞれ対応するレイヤーで検証されていること。Integration / E2E の故障の種類のうち、決定5 の表が plan・昇格の apply・drift に割り当てたものが、その場所で見られること
-- 保証しないこと: 利用者視点の振る舞い（到達性、実行結果、権限境界の実効性）。拒否されるべき要求が実際に拒まれること。意図して壊した状態からの回復が働くこと。Terraform の外で作られる resource が回収されること。destroy の後に resource が残らないこと。prd の前に apply される develop・staging と prd の間で、入力・権限・AWS の状態が違うことによる失敗（ADR-0603 決定43 の保証範囲）
+- 保証しないこと: 利用者視点の振る舞い（到達性、実行結果、権限境界の実効性）。拒否されるべき要求が実際に拒まれること。意図して壊した状態からの回復が働くこと。Terraform の外で作られる resource が回収されること。destroy の後に resource が残らないこと。prd の前に apply される develop・staging と prd の間で、入力・権限・AWS の状態が違うことによる失敗（ADR-0603 決定43 の保証範囲）。runner の image の更新など、木の外の変化で壊れた検査に、次の Pull Request・線への push・手動の起動より前に気づくこと（決定8）
 
 ## 検証方法
 
@@ -141,7 +141,7 @@ Infrastructure as Codeでは、構文的に正しいことと、期待するイ�
 - 各サポート対象ユースケースにreferenceが存在し、テストから参照されていること
 - 各サポート対象ユースケースにContract TestおよびPolicy Testが存在すること
 - Pull Request契機のテストが、AWS credentialsなしで完了すること
-- 決定8 の定期実行の行の Pull Request の4層は、`.github/workflows/scheduled-verify.yaml` が毎日の schedule で、Pull Request と線の検証（`line-verify.yaml`）と同じ tree の検査として走らせる。`make required-check-lint` が、その workflow が schedule を持つこと、呼ぶ検査の集合が線の検証の tree の検査と一致し条件なしに呼ぶこと、失敗の通知がすべての検査を待つことを確かめる。`.github/settings/checks.json` の宣言は、呼ぶ検査の集合を持つ。その検査が4層のどれを走らせるかは呼び先の workflow と make の入口が持ち、検査は確かめない（`.github/settings/checks.json` の変更は code owner の review が見る。呼び先の workflow の変更は、CODEOWNERS が所有者を指定したものに限ってそれが見る）。
+- 決定8 の手動の起動の行の Pull Request の4層は、`.github/workflows/scheduled-verify.yaml` が手動の起動で、Pull Request と線の検証（`line-verify.yaml`）と同じ tree の検査として走らせる。`make required-check-lint` が、その workflow が手動の起動だけで走ること、呼ぶ検査の集合が線の検証の tree の検査と一致し条件なしに呼ぶことを確かめる。`.github/settings/checks.json` の宣言は、呼ぶ検査の集合を持つ。その検査が4層のどれを走らせるかは呼び先の workflow と make の入口が持ち、検査は確かめない（`.github/settings/checks.json` の変更は code owner の review が見る。呼び先の workflow の変更は、CODEOWNERS が所有者を指定したものに限ってそれが見る）。
 
 ## 影響
 

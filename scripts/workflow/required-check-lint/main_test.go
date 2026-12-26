@@ -42,13 +42,11 @@ var errListFixture = xerrors.New("一覧を得られません")
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML / シェルの字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
-// treeDecl は、validTree の checks.json のうち、起動条件を決める部分。
 var treeDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	{Name: "a", Workflow: "a.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true)},
 	{Name: "b", Workflow: "b.yaml", Paths: []string{"x/**", ".github/workflows/b.yaml"}, Scope: checksdecl.ScopeChange, Required: boolPtr(true)},
 }}
 
-// treeBranches は、validTree の branches.json のうち、起動条件を決める部分。
 var treeBranches = branchdecl.Branches{
 	Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin", From: []string{"release/"}}},
 	Lines:  branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"},
@@ -60,17 +58,15 @@ func validTree() map[string]string {
 		"rulesets/common.json": `{"rules": [{"type": "deletion"}]}`,
 		"branches.json": `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "main", "release_base": true}],
   "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`,
-		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate"}]}}]}`,
+		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}]}}]}`,
 		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check-admin"}, {"context": "line-gate"}]}}]}`,
 		"checks.json": `{"checks": [
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
   {"name": "b", "workflow": "b.yaml", "paths": ["x/**", ".github/workflows/b.yaml"], "scope": "change", "required": true}
 ]}`,
-		"wf/pr-gate.yaml":     strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
+		"wf/ci-gate.yaml":     strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
 		"wf/line-verify.yaml": strings.Replace(lineVerifySrc, "  push:\n", "  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", 1),
 		"wf/scheduled-verify.yaml": `on:
-  schedule:
-    - cron: '7 3 * * *'
   workflow_dispatch:
 jobs:
   # check-callers:begin jobs
@@ -79,15 +75,6 @@ jobs:
     permissions:
       contents: read
   # check-callers:end
-  notify-failure:
-    needs:
-      # check-callers:begin needs
-      - call-a
-      # check-callers:end
-    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    uses: ./.github/workflows/notify.yaml
-    with:
-      failed-job: scheduled-verify
 `,
 		"wf/deploy-gate-admin.yaml": `on:
   pull_request:
@@ -143,7 +130,6 @@ jobs:
 
 // editorconfig-checker-enable
 
-// treeWith は validTree の写しに files を重ねる。値が空のファイルは消す。
 func treeWith(files map[string]string) map[string]string {
 	tree := validTree()
 	for k, v := range files {
@@ -178,7 +164,7 @@ func withCallers(tree map[string]string) map[string]string {
 		if err != nil {
 			panic(err)
 		}
-		out, err := tg.Replace([]byte(tree["wf/"+tg.File]), r)
+		out, err := checkcallers.Replace([]byte(tree["wf/"+tg.File]), r)
 		if err != nil {
 			panic(err)
 		}
@@ -226,7 +212,6 @@ func planJudgeTree() map[string]string {
 
 // editorconfig-checker-enable
 
-// goModulesAction は、downloadStep を正本の download の step として持つ go-modules の action の定義。
 var goModulesAction = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.TrimSuffix(downloadStep, "\n"), "\n  ", "\n") + "\n"
 
 func treeFiles() ([]string, error) {
@@ -247,13 +232,17 @@ func runArgs(root string) []string {
 const literalTreeCheck = "on:\n" +
 	"  # check-triggers:begin\n" +
 	"  pull_request:\n" +
-	"    types: [opened, synchronize, reopened, edited]\n" +
+	"    types: [opened, synchronize, reopened]\n" +
 	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
 	"  push:\n" +
 	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
 	"  # check-triggers:end\n" +
 	"  workflow_call:\n" +
 	"\n" +
+	"name: X\n" +
+	"# check-triggers-title:begin\n" +
+	"run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}\n" +
+	"# check-triggers-title:end\n" +
 	"# check-triggers-concurrency:begin\n" +
 	"concurrency:\n" +
 	"  group: a-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n" +
@@ -264,12 +253,16 @@ const literalTreeCheck = "on:\n" +
 const literalChangeCheck = "on:\n" +
 	"  # check-triggers:begin\n" +
 	"  pull_request:\n" +
-	"    types: [opened, synchronize, reopened, edited]\n" +
+	"    types: [opened, synchronize, reopened]\n" +
 	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
 	"    paths:\n      - 'x'\n      - 'x/**'\n      - '.github/workflows/b.yaml'\n" +
 	"  # check-triggers:end\n" +
 	"  workflow_call:\n" +
 	"\n" +
+	"name: X\n" +
+	"# check-triggers-title:begin\n" +
+	"run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}\n" +
+	"# check-triggers-title:end\n" +
 	"# check-triggers-concurrency:begin\n" +
 	"concurrency:\n" +
 	"  group: b-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n" +
@@ -299,12 +292,13 @@ func Test_run(t *testing.T) {
 			require.NoError(t, err, out)
 		})
 
-		const generated = "起動条件か concurrency が、検査の宣言から生成したものと違います"
+		const generated = "起動条件か題か concurrency が、検査の宣言から生成したものと違います"
 		for name, c := range map[string]struct{ file, src, from, to string }{
 			"木の検査の push が無い":              {"wf/a.yaml", literalTreeCheck, "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n", ""},
 			"木の検査の push を path で絞る":       {"wf/a.yaml", literalTreeCheck, "  push:\n", "  push:\n    paths:\n      - 'x/**'\n"},
 			"木の検査の push が片方の線だけ":          {"wf/a.yaml", literalTreeCheck, "      - 'hotfix/**'\n  # check-triggers:end\n", "  # check-triggers:end\n"},
 			"木の検査の後の run が前の run を取り消さない": {"wf/a.yaml", literalTreeCheck, "cancel-in-progress: true", "cancel-in-progress: false"},
+			"題が Pull Request の番号を示さない":    {"wf/b.yaml", literalChangeCheck, "pr={0} base={1}", "base={1}"},
 			"差分で選ぶ検査の paths が無い":          {"wf/b.yaml", literalChangeCheck, "    paths:\n      - 'x'\n      - 'x/**'\n      - '.github/workflows/b.yaml'\n", ""},
 			"差分で選ぶ検査の paths が1つ足りない":      {"wf/b.yaml", literalChangeCheck, "      - 'x/**'\n", ""},
 			"差分で選ぶ検査が線への push でも起動する":     {"wf/b.yaml", literalChangeCheck, "  # check-triggers:end\n", "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n  # check-triggers:end\n"},
@@ -318,6 +312,16 @@ func Test_run(t *testing.T) {
 				assert.Contains(t, out, "/"+c.file+"\n    :2  "+generated)
 			})
 		}
+
+		t.Run("差分で選ぶ検査の job が Pull Request へ書く権限を持てば、その行を名指して落ちる", func(t *testing.T) {
+			t.Parallel()
+			before, _, found := strings.Cut(literalChangeCheck, "    permissions:\n")
+			require.True(t, found)
+			line := strings.Count(before, "\n") + 1
+			out, err := check(t, "wf/b.yaml", strings.Replace(literalChangeCheck, "      contents: read\n", "      contents: read\n      pull-requests: write\n", 1))
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out, fmt.Sprintf("/wf/b.yaml\n    :%d  検査の workflow の job `b` が `pull-requests: write` を持っています", line))
+		})
 
 		for name, c := range map[string]struct{ from, to, want string }{
 			"push を path で絞る":        {"  push:\n", "  push:\n    paths:\n      - 'x/**'\n", "line-verify.yaml の push が線（release/**・hotfix/**）を path で絞らずに含みません"},
@@ -518,12 +522,12 @@ func Test_run(t *testing.T) {
 			})
 		}
 
-		t.Run("pr-gate.yaml が無ければ落ちる", func(t *testing.T) {
+		t.Run("ci-gate.yaml が無ければ落ちる", func(t *testing.T) {
 			t.Parallel()
-			root := writeFixture(t, treeWith(map[string]string{"wf/pr-gate.yaml": ""}))
+			root := writeFixture(t, treeWith(map[string]string{"wf/ci-gate.yaml": ""}))
 			var out bytes.Buffer
 			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "pr-gate.yaml がありません")
+			assert.Contains(t, out.String(), "ci-gate.yaml がありません")
 		})
 
 		// 入口が新しい検査を呼ばなくなっても、関数を直接呼ぶテストは緑のままである。
@@ -547,14 +551,14 @@ func Test_run(t *testing.T) {
 		t.Run("線の ruleset の違反は、-rulesets のディレクトリの lines.json へ報告する", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, treeWith(map[string]string{
-				"rulesets/lines.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate"}, {"context": "build"}]}}]}`,
+				"rulesets/lines.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}, {"context": "build"}]}}]}`,
 				"wf/ci.yaml":          "on:\n  pull_request:\njobs:\n  build:\n    runs-on: x\n",
 			}))
 			var out bytes.Buffer
 			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "2 件の不整合", "ci.yaml が宣言に無いまま線への Pull Request で起動することも挙げる")
 			assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", "lines.json")+"\n")
-			assert.Contains(t, out.String(), "（実際: [gate, build]）")
+			assert.Contains(t, out.String(), "（実際: [ci-gate, build]）")
 		})
 
 		t.Run("検査の paths の pattern が木のどのファイルにも当たらなければ落ちる", func(t *testing.T) {

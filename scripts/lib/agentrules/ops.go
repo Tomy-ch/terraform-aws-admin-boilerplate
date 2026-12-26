@@ -205,10 +205,20 @@ var ops = []Op{
 		Reason: "gh の設定、リポジトリの設定と秘密に触れない",
 	},
 	{
-		ID: "gh.workflow", Pattern: [][]string{{"gh"}, {"workflow"}, {"run", "enable", "disable"}},
+		ID: "gh.workflow.codex", Pattern: [][]string{{"gh"}, {"workflow"}, {"run", "enable", "disable"}},
 		Codex: Forbidden, CodexFile: ghRules,
-		Claude: Ask, StaticFromPattern: true,
 		Reason: "workflow_dispatch の起動と workflow の有効・無効は人が行う",
+	},
+	{
+		ID: "gh.workflow.run", Pattern: [][]string{{"gh"}, {"workflow"}, {"run"}}, Match: ghWorkflowRun{},
+		Claude: Ask,
+		Reason: "実環境に触れない workflow のほかは、確かめてから起動する",
+		Basis:  basisGitRules,
+	},
+	{
+		ID: "gh.workflow.toggle", Pattern: [][]string{{"gh"}, {"workflow"}, {"enable", "disable"}},
+		Claude: Ask, StaticFromPattern: true,
+		Reason: "workflow の有効・無効は人が行う",
 		Basis:  basisGitRules,
 	},
 	{

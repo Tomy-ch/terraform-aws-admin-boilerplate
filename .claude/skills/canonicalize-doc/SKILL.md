@@ -1,7 +1,7 @@
 ---
 name: canonicalize-doc
 description: >-
-  Create or sync the English-canonical `X.md` / Japanese-translation `X.ja.md` pair that ADR-0701 decisions 6-7 require for every Markdown document — ADRs, READMEs, `docs/**`, skills, agent definitions, `AGENTS.md`. Two directions: migrate (move today's Japanese into `X.ja.md` with `git mv`, then write the English `X.md`) and sync (the canonical changed; bring `X.ja.md` back in line). It keeps headings, code blocks, link targets, generated regions and markers 1:1, writes the translation note and no frontmatter on the translation, and finishes only when `make doc-pair-lint` passes. Use it whenever a document is added or edited (the same change must update both sides), when an area of the tree is being migrated to pairs, or on 「訳を作って」「対を合わせて」「英語の正本にして」「canonicalize-doc」. It is also the one exception to "never read `*.ja.md`": it may read the single pair it was pointed at, for the duration of the run. Do NOT use it to decide what a document says (the owning document per ADR-0701 decision 2; README listings are `sync-readme`), to change a decision while translating an ADR (that is a stop point under ADR-0001 decision 2), or for documents the exemption list in the doc-pair declaration names.
+  Create or sync the English-canonical `X.md` / Japanese-translation `X.ja.md` pair that ADR-0701 decisions 6-7 require for every Markdown document — ADRs, READMEs, `docs/**`, skills, agent definitions, `AGENTS.md`. Two directions: migrate (move today's Japanese into `X.ja.md` with `git mv`, then write the English `X.md`) and sync (the canonical changed; bring `X.ja.md` back in line). It keeps headings, code blocks, link targets, generated regions and markers 1:1, writes the translation note and no frontmatter on the translation, and leaves the verdict of `make doc-pair-lint` to CI. Use it whenever a document is added or edited (the same change must update both sides), when an area of the tree is being migrated to pairs, or on 「訳を作って」「対を合わせて」「英語の正本にして」「canonicalize-doc」. It is also the one exception to "never read `*.ja.md`": it may read the single pair it was pointed at, for the duration of the run. Do NOT use it to decide what a document says (the owning document per ADR-0701 decision 2; README listings are `sync-readme`), to change a decision while translating an ADR (that is a stop point under ADR-0001 decision 2), or for documents the exemption list in the doc-pair declaration names.
 ---
 
 # Canonicalize Doc
@@ -81,7 +81,7 @@ is any (for a skill or role, the frontmatter is copied to the canonical in the n
 **First make a commit of only the move and the note** (`git add X.ja.md`, then commit) — if `X.md` is re-created in the same commit,
 git records a change to `X.md` and a new `X.ja.md`, and the history cannot be followed as a rename. Skills (`SKILL.md`) and role definitions are
 the exception: put the move and the English canonical in the same commit — agents do not load a skill or role that lacks its canonical (for Codex skills and
-roles in both environments, `make skill-lint` also fails; it runs in pre-commit too), so a move-only commit cannot exist. In that case, the translation's history cannot be followed
+roles in both environments, `make skill-lint` also fails), so a move-only commit cannot exist. In that case, the translation's history cannot be followed
 as a rename.
 
 ### 3. Write
@@ -106,20 +106,20 @@ as a rename.
 
 ### 4. Verify
 
-The checks read the files git tracks. `git add` both the canonical and the translation before running them — if the translation is added and the canonical is not,
+The checks read the files git tracks. `git add` both the canonical and the translation — if the translation is added and the canonical is not,
 it fails as an orphan translation; if only the canonical is tracked and the translation is not added, the translation is not checked (outside the grace period, it fails as a missing translation).
 
 ```sh
-make ai-doc-pair-lint
-make ai-md-lint
+make ai-md-lint MD_GLOBS="<canonical> <translation>"
 ```
 
-If you touched an ADR, also run `make ai-adr-lint`; if you touched a skill or role, also run `make ai-skill-lint`. Confirm each
-by its exit code. For the agreement in meaning of the translated text, which the checks do not examine, read the canonical and the translation side by side, section by section, and report any drift.
+Run it once, at the end, over the files of this pair, and confirm it by its exit code. The checks that read the whole tree are left to CI:
+`doc-pair-lint`, `adr-lint` if you touched an ADR, and `skill-lint` if you touched a skill or role
+(*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as 「CI で確かめる」. For the agreement in meaning of the translated text, which the checks do not examine, read the canonical and the translation side by side, section by section, and report any drift.
 
 ### 5. Report
 
-The files paired or synced, the migration-in-progress rows removed, the check results (command and exit code), and what the side-by-side reading
+The files paired or synced, the migration-in-progress rows removed, the check results (command and exit code), the checks left to CI, and what the side-by-side reading
 fixed and could not fix.
 
 ## Checklist
@@ -127,8 +127,8 @@ fixed and could not fix.
 - [ ] Confirmed the target and direction with `AskUserQuestion`.
 - [ ] In `migrate`, moved the Japanese to `X.ja.md` with `git mv`, and added the note and other changes with `git add X.ja.md`. Made a commit of only the move and the note
   first (for skill and role definitions, the English canonical is in the same commit).
-- [ ] Ran `git add` on both the canonical and the translation before the checks.
+- [ ] Ran `git add` on both the canonical and the translation.
 - [ ] The translation has the note at its top and has no frontmatter.
-- [ ] Headings, code blocks, link targets, generated regions and markers are 1:1, and `make ai-doc-pair-lint` exits 0.
-- [ ] For an ADR, the decision numbers and meaning are unchanged. `make ai-adr-lint` exits 0.
+- [ ] Headings, code blocks, link targets, generated regions and markers are 1:1 (compared by reading). `doc-pair-lint` reported as 「CI で確かめる」.
+- [ ] For an ADR, the decision numbers and meaning are unchanged. `adr-lint` reported as 「CI で確かめる」.
 - [ ] Read no `.ja.md` outside the pair pointed at. Rewrote no file outside the pair.

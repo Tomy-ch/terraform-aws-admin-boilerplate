@@ -59,7 +59,7 @@ var gatePoll = pollSpec{
 		"BASE_REF: ${{ github.base_ref }}",
 		"GITHUB_TOKEN: ${{ github.token }}",
 	}),
-	group: "pr-gate-${{ github.ref }}",
+	group: "ci-gate-${{ github.ref }}",
 	perms: map[string]string{"actions": "read", "contents": "read", "pull-requests": "read"},
 }
 
@@ -76,14 +76,14 @@ const (
 
 // pollGateFindings は、gate の workflow が在り、[gatePoll] の形で、base の付け替えでも走り直す（[baseTypes]）ことを検査します。
 func pollGateFindings(in gateInput, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
-	d, ok := byName[prGateFile]
+	d, ok := byName[ciGateFile]
 	switch {
-	case failed[prGateFile]:
+	case failed[ciGateFile]:
 		return nil
 	case !ok:
 		return []lintreport.Finding{{
-			File: filepath.Join(in.workflowsDir, prGateFile), Line: 1,
-			Message: fmt.Sprintf("%s がありません（%s の検査の結果を判定する workflow です）", prGateFile, in.checksPath),
+			File: filepath.Join(in.workflowsDir, ciGateFile), Line: 1,
+			Message: fmt.Sprintf("%s がありません（%s の検査の結果を判定する workflow です）", ciGateFile, in.checksPath),
 		}}
 	}
 	return append(typesFindings(d, baseTypes), pollWorkflowFindings(d, gatePoll, in.download)...)

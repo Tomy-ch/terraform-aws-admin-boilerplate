@@ -27,6 +27,23 @@
 - worktree は、本体の checkout の直下の .claude/worktrees の下に置く。用意は `/cluster-bootstrap` 1.2 のほかに無い。
 - 昇格が走っている間に `git fetch origin` を全体に打つと、デプロイブランチの ref が「cannot lock ref」で落ち、
   続く `make base-branch` が空を返すことがある。
+- worktree を外す（`/cluster-bootstrap` §4 の手順4）。その branch も統括が消す。
+
+  ```sh
+  ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+  BASE=<線>
+  git -C "$ROOT" fetch origin "$BASE"
+  git -C "$ROOT" worktree remove "<worktree の絶対パス>"
+  git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
+  ```
+
+  - `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
+    確かめる。残っているのが、手順4が失ってよいとするものだけなら `--force` で外す。
+  - worktree の中の Go の module cache は書き込み禁止で、外す途中に「Permission denied」で止まる。外す前に、その cache に
+    `chmod -R u+w` を当てる。既に止まっていたら、残っているのがその cache だけで、`git worktree list` にそのパスが無いときに限り、
+    同じことをしてからパスを消す。
+  - `branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけのことがあるので、線の祖先であることを確かめてから
+    `-D` で消す。
 - リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
   worktree からは pre-push が落ちる。不具合ではない）。
 
@@ -35,11 +52,12 @@
 - **make の target は `make ai-<target>` で呼び**（`AGENTS.md` *使うコマンド*）、`RUNNER_MODE=host` を付ける。ai- は成功のとき
   何も出さないので、所見・件数・最後の判定の行・出力されたコマンドは `tmp/ai-logs/<target>.txt` から読む。出力そのものが
   値になる target（`make base-branch` など）は素で呼ぶ。
-- 手元の検査は host で走らせる。docker 経由のものは CI に任せる。
+- `/cluster-worker` §6 が手元に残す検査は、host で走らせる。docker 経由のものは CI に任せる。
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
-- push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
+- commit で hook を走らせる（`RUNNER_MODE=host git commit`）。merge commit も含めて、どの commit にも `--no-verify` を付けない。
+- push の hook は、push のたびに手元で走らせる。CI に任せない。push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
   違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
-- 取り消された sibling の run の規則が当たるのは、PR Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
+- 取り消された sibling の run の規則が当たるのは、CI Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
   （ADR-0603 決定17）。
 - 補助のスクリプトは `/usr/bin/python3 -I` で走らせる（`.claude/skills/cluster-worker/references/local-checks.md` §8）。
 - 宣言の必須の検査は `.github/settings/checks.json` にある。
@@ -55,12 +73,16 @@
 
 ## 常設の答えに足す行
 
+`.claude/skills/cluster-bootstrap/references/stricter-rules.md` の規則は、ここではどれも有効にしていない。
+
 | スキル・段 | 問い | クラスタでの扱い |
 | --- | --- | --- |
 | 昇格の承認（開いて merge する） | どの env の昇格を統括に任せるか | 既定は所有者のまま。所有者が答えた env と条件だけを常設の答えにする（`/cluster-lead` §5） |
 
 ## レビュー
 
+- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。`/impl-review` には、
+  再レビューでも `--no-comment` を渡す。応答の commit は、push の前に再レビューし、1回の push にまとめる。push のたびに CI がもう1回走るからである。
 - Codex の手順は `.claude/skills/impl-review/references/codex-reviewer.md` と
   `.claude/skills/impl-review/references/codex-run.md` にある。モデルの推奨は後者の §2 にある。
 - 変更を `高` にする境界は、アカウントとユースケースである。
@@ -100,8 +122,23 @@
 
 ## 片付けに足す段
 
-- その worktree の compose project の network（`<worktree 名>_default`）を、`/submit-pr` の後（その Step 10）と、worktree を
-  外す前に消す。他の窓の分まで消す prune はしない。
+- network は、その worktree の compose project のものである。`/submit-pr` の Step 10 のコマンドで、「merge 可」の前と、片付けのときに
+  消す。container がつながっているものは残る。他の窓の分まで消す prune はしない。
+- 片付けのときは、その project のイメージと Go の cache の volume も、worktree の中で消す。ほかの volume は、作り直せないデータを持ちうるので残す。共有のものは、名前の絞り込みで残る。compose は、共有の
+  イメージや volume にも作った project の label を付けるので、`docker compose down --rmi local -v` では消えてしまう。
+
+  ```sh
+  project=$(docker compose config --format json | jq -r '.name // empty')
+  if [ -n "$project" ]; then
+    docker image ls --filter "label=com.docker.compose.project=$project" --filter "reference=$project-*" --format '{{.Repository}}:{{.Tag}}' |
+      while read -r i; do docker image rm "$i"; done
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "name=^${project}_go_(mod|build)_cache\$" |
+      while read -r v; do docker volume rm "$v"; done
+  fi
+  ```
+
+- `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を /compact したか閉じたときで、よそへ
+  移ったときではない。よそへ写したものは読まれない。統括は、打刻が1つも残っていなくなってから worktree を外す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻
@@ -113,7 +150,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 ```
 
 - 打刻は打つたびに時刻が増えるので、PR ごとに1度だけ打つ。
-- 打刻はいまの窓に入る。PR を開いた後にこの窓を手で圧縮した、clear した、または作り直したなら、打刻しない。merge が
+- 打刻はいまの窓に入る。PR を開いた後にこの窓を手で圧縮した、clear した、閉じて再開した、または作り直したなら、打刻しない。merge が
   別の作業に数えられるからである。
 - 手動の圧縮は観測の窓を切り替える（ADR-0703 決定4）ので、PR とその merge が2つの窓に分かれる。自動の圧縮は切り替えない。
 
@@ -154,16 +191,18 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 
 ## 公開の文面で探す語
 
-| 禁じる値 | 探す語 | 理由 |
-| --- | --- | --- |
-| 12桁の数字のすべて | `(?<![0-9])[0-9]{12}(?![0-9])` | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
+| 禁じるもの | 探す語 | 当てる所 | 例外 | 理由 |
+| --- | --- | --- | --- | --- |
+| 統括の役の語 | `統括` | PR・issue・commit の文面、足した行 | クラスタのスキルとその PR。足した行では、別の意味の語（プログラムの worker など）も | 運用の言葉をリポジトリに焼き込まない |
+| worker の役の語 | `worker` | PR・issue・commit の文面、足した行 | クラスタのスキルとその PR。足した行では、別の意味の語（プログラムの worker など）も | 同上 |
+| 12桁の数字のすべて | `(?:(?<![0-9A-Za-z])[0-9a-f]{64}(?![0-9A-Za-z])(*SKIP)(*FAIL))?(?<![0-9])[0-9]{12}(?![0-9])` | PR・issue・commit の文面、足した行、Codex への入力 | 64桁の小文字の16進数（SHA-256 など）の一部。探す語が外すのは、それだけである | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
 
 ## 固有のファイル
 
 | ファイル | 中身 |
 | --- | --- |
 | `.claude/skills/cluster-lead/references/local-promotion.md` | 昇格、タグと線（統括） |
-| `.claude/skills/cluster-worker/references/local-checks.md` | 手元の検査の選び方、head を返す前の軽い検査、道具・lint・テストの落とし穴 |
+| `.claude/skills/cluster-worker/references/local-checks.md` | 手元に残る検査、head を返す前に見るもの、道具・lint・テストの落とし穴 |
 | `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR の字面、issue の文案、公開の文面、リリースノート |
 | `.claude/skills/cluster-worker/references/local-aws-terraform.md` | Terraform・IAM・Policy Test・AWS の読み取りの落とし穴 |
 | `.claude/skills/cluster-worker/references/local-promotion-compat.md` | 昇格の受付・egress・CI の入口の登録簿に触れる変更 |

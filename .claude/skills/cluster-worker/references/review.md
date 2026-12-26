@@ -48,7 +48,7 @@ lead checks it before approving.
 
 ## 4. What to pass Codex
 
-- **Do not put any value that `local.md` *Public-text patterns* forbids in the input (instructions, diffs, drafts, logs)** (the scan form is `/cluster-worker`
+- **Do not put any value that `local.md` *Public-text patterns* forbids there in the input to Codex (instructions, diffs, drafts, logs)** (the scan form is `/cluster-worker`
   §7). Fixture IDs and lockfile hashes count too. Scan and mask before passing. Exclude lockfiles from the diff and pass
   only the shape of their head.
 - Do not write credential-shaped values (user:pass embedded in a URL, key shapes) in test fixtures. Do not line up
@@ -67,7 +67,8 @@ lead checks it before approving.
   "addition" are mixed in.
 - Pass the verifier only the claim and the location, not the finder's reasoning. If you ask "did this commit introduce
   it", also pass the verifier the start of the scope.
-- Write the reason for each finding you do not adopt in the PR body.
+- Write the reason for each finding you do not adopt in the PR body. **In a run of `/impl-issue`, when not adopting a finding, or
+  fixing it differently, hits one of its trip-wires, that trip-wire comes first**; this section and §6 do not replace it.
 - For findings whose classification is decided by approved ADR wording, do not adopt them, and give the wording as the reason;
   write a reason for each one in the impl review section of the body. If you want to change it, raise it separately as
   an ADR revision.

@@ -151,21 +151,13 @@ A short prose section calling out:
 When `--output=file`, after writing the report run:
 
 ```sh
-make ai-md-fix
-make ai-md-lint
+make ai-md-fix MD_GLOBS=<output path>
+make ai-md-lint MD_GLOBS=<output path>
 ```
 
-`make md-fix` runs `markdownlint-cli2 --fix` on the entire repository to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.). `make md-lint` then verifies that the result is clean against `.markdownlint-cli2.yaml`.
+`make md-fix` runs `markdownlint-cli2 --fix` to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.), and `make md-lint` checks the result against `.markdownlint-cli2.yaml`. Without `MD_GLOBS` both act on the entire repository, and `md-fix` can rewrite unrelated Markdown.
 
-If `make ai-md-lint` reports remaining errors:
-
-1. Read the lint output.
-2. Fix the violations manually (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs).
-3. Re-run `make ai-md-fix` then `make ai-md-lint` until clean.
-
-Do NOT report the command as complete until `make ai-md-lint` exits cleanly.
-
-`make md-fix` operates on the entire repository, so it may modify Markdown files unrelated to the report. List any such files when reporting completion so the user can review the broader change set.
+Run them once. Fix what remains by hand (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs). CI checks the whole repository, so do not loop here: report what you fixed after the run as 「CI で確かめる」 (*Commands to use* in `AGENTS.md` decides whether to run a check locally). `tmp/` is excluded from the lint, there and in CI, so skip this for an output under it and say it was not linted.
 
 When `--output=inline`, skip this step (no file was written).
 
@@ -188,5 +180,5 @@ Before reporting completion, confirm:
 - [ ] Dependencies detected per the documented rules (self-refs excluded; broken edges recorded)
 - [ ] Report contains Summary, Inventory Tables, Dependency Graph (Mermaid), Notes
 - [ ] Standalone entries appear as isolated nodes in the graph
-- [ ] If `--output=file`, the file was written and `make ai-md-lint` exits cleanly
-- [ ] If `--output=file`, no other path outside the confirmed output (and `make md-fix` side effects) was modified
+- [ ] If `--output=file`, the file was written, and either `make ai-md-lint` ran once on it with later fixes reported as 「CI で確かめる」, or, under `tmp/`, it was reported as not linted
+- [ ] If `--output=file`, no other path outside the confirmed output was modified

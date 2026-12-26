@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 
@@ -48,84 +49,66 @@ func parseNeeds(raw string) (map[string]need, error) {
 	return n, nil
 }
 
-// mergeDecls は、base の commit の宣言 base、base と Pull Request の head の merge-base の宣言 mb、Pull Request の木の宣言
-// head から、その Pull Request で判定する検査を返す。外したかは、Pull Request が実際に変えた
-// もの（mb から head への差）で決める —— base と head だけを比べると、分岐の後に base が足した検査を Pull Request が外したと
-// 読み、判定から落とす。
-//
-//   - base と head の両方に在る検査は、base の値で判定する。Pull Request の側で paths や required を緩めても効かない。
-//   - base に在り head に無い検査は、mb に在れば Pull Request が外した検査として判定しない（外したことは宣言の差分に現れる）。
-//     mb に無ければ分岐の後に base が足した検査で、base の値で判定する。
-//   - head に在り base に無い検査は、head の値で判定する（ADR-0603 決定17）。
-//   - 部分の扱いは [mergeParts] が決める。
-//
-// 判定する検査の順は、base の宣言の順のあとに、head にだけ在る検査を head の順で並べる。
-func mergeDecls(base, mb, head checksdecl.Decl) checksdecl.Decl {
-	inHead := map[string]checksdecl.Check{}
-	for _, c := range head.Checks {
-		inHead[c.Name] = c
+// errRemoved は、base の宣言に在る検査を、外してよい印の無いまま Pull Request が外すことを表す。
+var errRemoved = xerrors.New("検査の宣言から外してよい印の無い検査が外れています")
+
+// removedChecks は、base の宣言に在り merge の結果の木の宣言 tree に無い検査を、base の宣言の順に返す。
+func removedChecks(base, tree checksdecl.Decl) []checksdecl.Check {
+	var out []checksdecl.Check
+	for _, c := range base.Checks {
+		if !slices.Contains(tree.Names(), c.Name) {
+			out = append(out, c)
+		}
 	}
-	inMB := map[string]bool{}
-	for _, c := range mb.Checks {
-		inMB[c.Name] = true
+	return out
+}
+
+// judgeRemoved は、外れた検査 removed のそれぞれに添える行と、外してよい印の無いものが在れば errRemoved を返す。印は base の
+// 宣言のものなので、同じ Pull Request で足しても効かない。
+func judgeRemoved(removed []checksdecl.Check) ([]string, error) {
+	var notes, unmarked []string
+	for _, c := range removed {
+		if c.Removable == "" {
+			unmarked = append(unmarked, c.Name)
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("⚠️ この Pull Request は検査 %s を外します（base の宣言の理由: %s）", c.Name, c.Removable))
 	}
+	if len(unmarked) > 0 {
+		return notes, xerrors.Wrapf(errRemoved, "%s（removable を足す Pull Request を先に入れてください）", checksdecl.JoinNames(unmarked))
+	}
+	return notes, nil
+}
+
+// mergeDecls は、base の commit の宣言 base と merge の結果の木の宣言 tree から、その Pull Request で判定する検査を、tree の順に
+// 返す。検査の workflow は merge の結果の木のものが走るので、workflow とまとめ方は tree の値を使う。合否に数えるかは、
+// どちらかが数えるなら数える。部分の扱いは [mergedParts] が決める。tree に無い検査は [removedChecks] が受け持つ。
+func mergeDecls(base, tree checksdecl.Decl) checksdecl.Decl {
 	units := map[string][]string{}
 	for _, u := range base.Units() {
 		units[u.Name] = u.Paths
 	}
-	inBase := map[string]bool{}
-	var judged checksdecl.Decl
+	required := map[string]bool{}
 	for _, c := range base.Checks {
-		inBase[c.Name] = true
-		h, ok := inHead[c.Name]
-		switch {
-		case ok:
-			judged.Checks = append(judged.Checks, mergeParts(&c, h, units))
-		case !inMB[c.Name]:
-			judged.Checks = append(judged.Checks, c)
-		}
+		required[c.Name] = c.IsRequired()
 	}
-	for _, c := range head.Checks {
-		if !inBase[c.Name] {
-			judged.Checks = append(judged.Checks, mergeParts(nil, c, units))
+	var judged checksdecl.Decl
+	for _, c := range tree.Checks {
+		if required[c.Name] {
+			yes := true
+			c.Required = &yes
 		}
+		if len(c.Parts) > 0 {
+			c.Parts = mergedParts(c.Parts, units)
+			c.Paths = checksdecl.UnionPaths(c.Parts)
+		}
+		judged.Checks = append(judged.Checks, c)
 	}
 	return judged
 }
 
-// mergeParts は、Pull Request の木の宣言の検査 head と、base の宣言の同じ名前の検査 base（無ければ nil）から、判定に使う
-// 宣言を返す。units は base の宣言の、paths を自分で持つ単位（[checksdecl.Decl.Units]）の名前ごとの paths。
-//
-//   - 部分は head の並びで、base の宣言に同じ名前の単位（部分か、部分を持たない検査）が在れば、その paths と head の paths の
-//     和を使う（どちらかが空なら空）。部分を別の検査へ移しても、検査を束の部分にしても、Pull Request の側で paths を狭められず、
-//     同じ Pull Request で足した入力でも走る
-//   - base に無い部分（足した部分）は head の paths を使う。head に無い部分（外した部分）は使わない —— その step は Pull
-//     Request の木の workflow に無い
-//   - 検査の paths は、base に在る検査なら base の paths に部分の paths の和を加え、足した検査なら部分の paths の和にする。
-//     どれかが空なら空
-//
-// 部分を持たない head の検査は、base に在れば base の値を、無ければ head の値をそのまま使う。
-func mergeParts(base *checksdecl.Check, head checksdecl.Check, units map[string][]string) checksdecl.Check {
-	if len(head.Parts) == 0 {
-		if base == nil {
-			return head
-		}
-		out := *base
-		out.Parts = nil
-		return out
-	}
-	parts := mergedParts(head.Parts, units)
-	union := checksdecl.UnionPaths(parts)
-	if base == nil {
-		head.Parts, head.Paths = parts, union
-		return head
-	}
-	out := *base
-	out.Parts, out.Paths = parts, widen(base.Paths, union)
-	return out
-}
-
-// mergedParts は、head の部分 parts を、base の宣言の同じ名前の単位 units の paths と合わせて返します（[mergeParts]）。
+// mergedParts は、head の部分 parts を、base の宣言の同じ名前の単位 units（部分か、部分を持たない検査）の paths との和にして返します
+// （どちらかが空なら空）。部分を別の検査へ移しても、検査を束の部分にしても、Pull Request の側で paths を狭められない。
 func mergedParts(parts []checksdecl.Part, units map[string][]string) []checksdecl.Part {
 	out := make([]checksdecl.Part, 0, len(parts))
 	for _, p := range parts {
@@ -152,39 +135,30 @@ func widen(base, head []string) []string {
 	return out
 }
 
-// selectChecks は、[mergeDecls] が決めた検査 judged のうち、その Pull Request で走るべき検査の名前を judged の順に返す。
-// base の宣言 base に在る検査は base の commit の分岐の宣言 b で、Pull Request の木の宣言にだけ在る検査は
-// Pull Request の木の分岐の宣言で選ぶ（ADR-0603 決定17）。足した検査を base の分岐の宣言で選ぶと、同じ変更が
-// 足したデプロイブランチの env を plan_env に持つ検査が、その env を知らない宣言で [checksdecl.ErrPlanEnv] になる。
-// Pull Request の木の分岐の宣言は、足した検査があるときにだけ headBranches で読む。
-func selectChecks(judged, base checksdecl.Decl, ch checksdecl.Change, baseRef string, b branchdecl.Branches, headBranches func() (branchdecl.Branches, error)) ([]string, error) {
-	inBase := map[string]bool{}
-	for _, c := range base.Checks {
-		inBase[c.Name] = true
-	}
-	var (
-		head   branchdecl.Branches
-		loaded bool
-		out    []string
-	)
-	for _, c := range judged.Checks {
-		decl := b
-		if !inBase[c.Name] {
-			if !loaded {
-				hb, err := headBranches()
-				if err != nil {
-					return nil, xerrors.Wrap(err, "Pull Request の木の分岐の宣言")
-				}
-				head, loaded = hb, true
+// selector は、検査を選ぶ宣言の組。検査の宣言と分岐の宣言は、同じ木のものを組にする —— 足したデプロイブランチの env を
+// plan_env に持つ検査を、その env を知らない分岐の宣言で選ぶと [checksdecl.ErrPlanEnv] になる。
+type selector struct {
+	checks   checksdecl.Decl
+	branches branchdecl.Branches
+}
+
+// selectChecks は、[mergeDecls] が決めた検査 judged のうち、sels のどれかの宣言で走るべき検査の名前を judged の順に返す
+// （ADR-0603 決定17）。Pull Request の木の側の宣言には judged を渡す —— 別の検査から移した部分は、base の paths でも走る。
+func selectChecks(judged checksdecl.Decl, ch checksdecl.Change, baseRef string, sels ...selector) ([]string, error) {
+	should := map[string]bool{}
+	for _, s := range sels {
+		for _, c := range s.checks.Checks {
+			ok, err := c.Selected(ch, baseRef, s.branches)
+			if err != nil {
+				return nil, err
 			}
-			decl = head
+			should[c.Name] = should[c.Name] || ok
 		}
-		ok, err := c.Selected(ch, baseRef, decl)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			out = append(out, c.Name)
+	}
+	var out []string
+	for _, name := range judged.Names() {
+		if should[name] {
+			out = append(out, name)
 		}
 	}
 	return out, nil
