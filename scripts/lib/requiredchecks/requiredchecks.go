@@ -21,8 +21,7 @@ const pathErrFormat = "%s: %v"
 var (
 	// ErrRead は、宣言を読めないか解釈できないことを表します。
 	ErrRead = xerrors.New("保護設定の宣言を読めません")
-	// ErrNone は、required の context が1つも無い ruleset があるか、ruleset が無いことを表します。どの job も必須検査ではないと判定させる
-	// ので、呼び手は合格と区別して扱います。
+	// ErrNone は、required の context が0件の ruleset があるか、ruleset が1つも無いことを表します。
 	ErrNone = xerrors.New("保護設定に required status check がありません")
 )
 
@@ -74,10 +73,9 @@ func read(path string) ([]string, error) {
 	return contexts, nil
 }
 
-// ReadDir は、dir の直下の *.json をそれぞれ ruleset の宣言として読み、required の context をファイル名の順、
-// 各ファイルの中では宣言の順に返します。どの ruleset も required を自分で持つので（ADR-0603 決定35）、1つでも
-// context が0件の ruleset があるか、ruleset が1つも無ければ ErrNone にします。dir を読めないことと、*.json を解釈
-// できないことは ErrRead にします。
+// ReadDir は、dir の直下の *.json から required の context を、ファイル名の順、各ファイルの中では宣言の順に返します。
+// ruleset が無いか、context が0件の ruleset が1つでもあれば ErrNone、読めないか解釈できないか、context を欠くか空の
+// 項目があれば ErrRead を返します。
 func ReadDir(dir string) ([]Context, error) {
 	entries, err := os.ReadDir(filepath.Clean(dir))
 	if err != nil {

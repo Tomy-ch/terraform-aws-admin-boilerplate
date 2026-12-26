@@ -41,9 +41,7 @@ const (
 	sourceRun     = "make deploy-source-check RUNNER_MODE=host"
 	sourceBaseRef = "${{ github.event.pull_request.base.sha }}"
 
-	// 直接 required の context を報告する workflow の pull_request の branches に置く印の集合（repo-settings が
-	// branches.json から展開する）。線の ruleset の対象は gate、env を持つデプロイブランチの ruleset の対象を合わせた
-	// ものは deploy-env、そのうち1つの env のデプロイブランチだけは deploy-env:<env> である（決定16・35）。
+	// repo-settings が branches.json から展開する、branches の印の集合。required の報告元に置く集合は [wantSet] が選ぶ。
 	setGate      = "gate"
 	setDeployEnv = workflow.SetDeployEnv
 )
