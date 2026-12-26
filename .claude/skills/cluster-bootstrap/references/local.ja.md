@@ -39,6 +39,9 @@
 
   - `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
     確かめる。残っているのが、手順4が失ってよいとするものだけなら `--force` で外す。
+  - worktree の中の Go の module cache は書き込み禁止で、外す途中に「Permission denied」で止まる。外す前に、その cache に
+    `chmod -R u+w` を当てる。既に止まっていたら、残っているのがその cache だけで、`git worktree list` にそのパスが無いときに限り、
+    同じことをしてからパスを消す。
   - `branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけのことがあるので、線の祖先であることを確かめてから
     `-D` で消す。
 - リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
@@ -49,8 +52,9 @@
 - **make の target は `make ai-<target>` で呼び**（`AGENTS.md` *使うコマンド*）、`RUNNER_MODE=host` を付ける。ai- は成功のとき
   何も出さないので、所見・件数・最後の判定の行・出力されたコマンドは `tmp/ai-logs/<target>.txt` から読む。出力そのものが
   値になる target（`make base-branch` など）は素で呼ぶ。
-- 手元の検査は host で走らせる。docker 経由のものは CI に任せる。
+- `/cluster-worker` §6 が手元に残す検査は、host で走らせる。docker 経由のものは CI に任せる。
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
+- commit で hook を走らせる（`RUNNER_MODE=host git commit`）。merge commit も含めて、どの commit にも `--no-verify` を付けない。
 - push の hook は、push のたびに手元で走らせる。CI に任せない。push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
   違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
 - 取り消された sibling の run の規則が当たるのは、CI Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
@@ -77,6 +81,8 @@
 
 ## レビュー
 
+- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。`/impl-review` には、
+  再レビューでも `--no-comment` を渡す。応答の commit は、push の前に再レビューし、1回の push にまとめる。push のたびに CI がもう1回走るからである。
 - Codex の手順は `.claude/skills/impl-review/references/codex-reviewer.md` と
   `.claude/skills/impl-review/references/codex-run.md` にある。モデルの推奨は後者の §2 にある。
 - 変更を `高` にする境界は、アカウントとユースケースである。
@@ -116,8 +122,23 @@
 
 ## 片付けに足す段
 
-- その worktree の compose project の network（`<worktree 名>_default`）を、`/submit-pr` の後（その Step 10）と、worktree を
-  外す前に消す。他の窓の分まで消す prune はしない。
+- network は、その worktree の compose project のものである。`/submit-pr` の Step 10 のコマンドで、「merge 可」の前と、片付けのときに
+  消す。container がつながっているものは残る。他の窓の分まで消す prune はしない。
+- 片付けのときは、その project のイメージと Go の cache の volume も、worktree の中で消す。ほかの volume は、作り直せないデータを持ちうるので残す。共有のものは、名前の絞り込みで残る。compose は、共有の
+  イメージや volume にも作った project の label を付けるので、`docker compose down --rmi local -v` では消えてしまう。
+
+  ```sh
+  project=$(docker compose config --format json | jq -r '.name // empty')
+  if [ -n "$project" ]; then
+    docker image ls --filter "label=com.docker.compose.project=$project" --filter "reference=$project-*" --format '{{.Repository}}:{{.Tag}}' |
+      while read -r i; do docker image rm "$i"; done
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "name=^${project}_go_(mod|build)_cache\$" |
+      while read -r v; do docker volume rm "$v"; done
+  fi
+  ```
+
+- `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を /compact したか閉じたときで、よそへ
+  移ったときではない。よそへ写したものは読まれない。統括は、打刻が1つも残っていなくなってから worktree を外す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻
@@ -181,7 +202,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 | ファイル | 中身 |
 | --- | --- |
 | `.claude/skills/cluster-lead/references/local-promotion.md` | 昇格、タグと線（統括） |
-| `.claude/skills/cluster-worker/references/local-checks.md` | 手元の検査の選び方、head を返す前の軽い検査、道具・lint・テストの落とし穴 |
+| `.claude/skills/cluster-worker/references/local-checks.md` | 手元に残る検査、head を返す前に見るもの、道具・lint・テストの落とし穴 |
 | `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR の字面、issue の文案、公開の文面、リリースノート |
 | `.claude/skills/cluster-worker/references/local-aws-terraform.md` | Terraform・IAM・Policy Test・AWS の読み取りの落とし穴 |
 | `.claude/skills/cluster-worker/references/local-promotion-compat.md` | 昇格の受付・egress・CI の入口の登録簿に触れる変更 |
