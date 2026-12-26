@@ -122,7 +122,7 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 
 `make setup-branch-protection-apply` は、承認者数が宣言より少ない ruleset を宣言の値へ戻します。そのため、適用のたびに次を行います。
 
-1. 適用した木で、管理者の資格情報を使い、すべての ruleset を承認者数だけ 0 にして送る。宣言のファイルは変えない。送り先は、`gh` が clone から決めるリポジトリである。適用に `REPO_SETTINGS_REPO` か `GITHUB_REPOSITORY` で別のリポジトリを渡したなら、`{owner}/{repo}` をそれに置き換え、手順2にも同じものを渡す。出力が `rulesets/` のファイルごとに1行で、どの行も 0 で終わることを確かめる
+1. 適用した木で、管理者の資格情報を使い、すべての ruleset を承認者数だけ 0 にして送る。宣言のファイルは変えない。送り先は、`gh` が clone から決めるリポジトリである。適用に `REPO_SETTINGS_REPO` か `GITHUB_REPOSITORY`（両方が在れば `REPO_SETTINGS_REPO` が勝つ）で別のリポジトリを渡したなら、`{owner}/{repo}` をそれに置き換え、手順2にも同じものを渡す。出力が `rulesets/` のファイルごとに1行で、どの行も 0 で終わることを確かめる
 
    ```sh
    ls .github/settings/rulesets/*.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&

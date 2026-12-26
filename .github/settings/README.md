@@ -120,7 +120,7 @@ In a repository with nobody able to approve, a person lowers only the actual req
 
 `make setup-branch-protection-apply` restores a ruleset whose required approval count is lower than the declaration to the declared value. Therefore, do the following after every apply.
 
-1. In the applied tree, send every ruleset with the approval count set to 0, with administrator credentials. The declaration files do not change. The command sends to the repository `gh` resolves for the clone; if you passed another one to the apply with `REPO_SETTINGS_REPO` or `GITHUB_REPOSITORY`, replace `{owner}/{repo}` with it, and pass it to step 2 as well. Confirm that the output has one line per file in `rulesets/` and that every line ends in 0
+1. In the applied tree, send every ruleset with the approval count set to 0, with administrator credentials. The declaration files do not change. The command sends to the repository `gh` resolves for the clone; if you passed another one to the apply with `REPO_SETTINGS_REPO` or `GITHUB_REPOSITORY` (`REPO_SETTINGS_REPO` wins when both are set), replace `{owner}/{repo}` with it, and pass it to step 2 as well. Confirm that the output has one line per file in `rulesets/` and that every line ends in 0
 
    ```sh
    ls .github/settings/rulesets/*.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
