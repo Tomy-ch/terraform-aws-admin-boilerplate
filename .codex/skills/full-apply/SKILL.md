@@ -56,7 +56,7 @@ but fixing the whole-verification md set by severity, ledger-driven. Diff review
 
 1. Confirm `mod_*.md` exists in `--reviews-dir` (default `tmp/skills/reviews`). If not, tell the user "run
    `$full-verify` first" and exit.
-2. For changes to Go tools, check the pinned toolchain on PATH and build, vet and test the affected package before editing. Report a missing or mismatched tool. For Terraform, use the checks required by AGENTS.md for the affected root. Live AWS applies and GitHub settings changes are human steps.
+2. For Go changes, confirm the pinned toolchain on PATH responds with `go version`. For Terraform changes, confirm it responds with `terraform version`. Report a missing or mismatched tool. Live AWS applies and GitHub settings changes are human steps.
 
 ### 1. Confirm Scope / Severity / Stop Granularity (Once)
 
@@ -121,7 +121,7 @@ Process each `mod_*.md` top-down (in the severity-selected order). Per file:
 5. **If deferring**: do not touch it; record ⏭️ with a reason in the ledger and the mod.
 6. On to the next finding / next file.
 
-When the fixes for a file (or directory) are gathered, do **5. verify → 6. commit → 7. record**.
+When the fixes for a directory are gathered, do **5. verify** once, then **6. commit → 7. record**.
 
 ### Judgment Policy (Fix vs Suspicious = Defer)
 
@@ -159,18 +159,15 @@ When in doubt, defer. Deferral is not a demerit; leaving a reason is the value.
 
 ### 5. Verify
 
-For Terraform, run formatting, validation, lint, tests and applicable security/policy checks. For a changed Go package, pass at minimum **gofmt / build / vet / test**:
+For Go changes, format with `make ai-go-fmt`. Once per directory, run the tests of the Go packages you fixed:
 
 ```bash
-gofmt -l <changed.go>            # empty output = formatting OK
-go build ./path/to/pkg/...
-go vet ./path/to/pkg/...
-go test ./path/to/pkg/...
+go -C scripts test ./<fixed package>
 ```
 
-If possible, the canonical `make ai-go-fmt` → `make ai-go-lint` → `make ai-go-test`. If a test depends on a specific
+*Commands to use* in `AGENTS.md` decides whether to run a check locally. Leave Go lint, the full Go test run, and Terraform formatting checks, validation, lint, tests and security/policy checks to CI. Report them as 「CI で確かめる」. If a test depends on a specific
 structure of the existing implementation, always confirm the fix did not break it. Do not commit a
-fix that does not go green, and if the cause requires judgment, roll it back to deferred.
+fix whose tests fail, and if the cause requires judgment, roll it back to deferred.
 
 ### 6. Commit
 
@@ -179,7 +176,7 @@ Follow `$commit` for approved commits. Do not push.
 - **`Refs:` footer**: put `Refs: <reviews-dir>/mod_*.md (severity…)` in the body to map the commit to
   the finding md (the `$commit` skill also recognizes this footer).
 - The logical unit is in many cases **per mod or per file** (consistent with stop granularity `dir`).
-  Verification was done in 5.
+  The packages' tests ran in 5; the rest is left to CI.
 
 After committing, get the short hash `git rev-parse --short HEAD` (used in the 7. record).
 

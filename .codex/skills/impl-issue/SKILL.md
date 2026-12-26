@@ -490,7 +490,7 @@ Run this before the gates. Compare:
 
 - `git diff --name-only` against the plan's file list — report additions and untouched entries.
 - Options actually taken against the plan's chosen/rejected lists.
-- Gate table entries against what you actually ran.
+- Gate table entries against what you ran and what you are leaving to CI.
 
 Present the deltas. A long run drifts for good reasons; the problem is drift the user never saw. If
 nothing drifted, say so in one line and move on.
@@ -534,7 +534,7 @@ trickling: the user sees the shape of the whole run at once.
 
 ## Step 8 — PR, then runtime verification, then merge
 
-Open the PR first via `$submit-pr`, so CI starts while you verify locally.
+Open the PR first via `$submit-pr` so CI can run the checks.
 
 ### Link the issue to the PR's Development field
 
@@ -554,7 +554,7 @@ before proceeding to the merge.
 
 ### The merge gate — what counts as evidence that it works
 
-Run the checks that correspond to the change, and record what they covered and their results. A human
+Read the results of the applicable checks from the Pull Request's CI and record their coverage and verdicts. *Commands to use* in `AGENTS.md` decides whether to run a check locally. A human
 carries the apply to a real environment.
 
 ```bash
@@ -667,7 +667,7 @@ decision points this skill exists to create.
 - Pass every sub-skill its settled answers, apply mode included.
 - Once the PR exists, write the result of `$submit-pr`'s `closingIssuesReferences` matching into the run
   record, and re-read whatever remains before the merge.
-- Say explicitly which gates ran and which did not.
+- Say explicitly which gates ran locally and which are left to CI (「CI で確かめる」).
 - Read gate output and check its coverage.
 - Verify a finding at runtime before filing an issue for it.
 - Do NOT: Merge when required verification failed or is missing.
@@ -701,7 +701,7 @@ decision points this skill exists to create.
 - [ ] No stop outside the five listed places, and no turn ended at a phase boundary or on a
       progress report.
 - [ ] Plan reconciled against the actual diff.
-- [ ] Local gates run, or their delegation to CI stated in the PR.
+- [ ] The PR lists the checks run locally with their results, and the checks left to CI as 「CI で確かめる」.
 - [ ] The comment pass run unconditionally at the end of Step 4. The two review skills each estimated
       and put to the user; the approved ones run with their
       answers passed through. Auto-application confined to machine-checkable fixes.

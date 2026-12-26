@@ -159,10 +159,10 @@ transitive dependency from the window.
 ```sh
 make tool-cooldown-audit     # 全件を並べる。窓では落とさない
 make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
-make ai-versions-check
-make ai-go-lint
-make ai-go-test
 ```
+
+`versions-check`, `go-lint` and `go-test` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as
+「CI で確かめる」.
 
 `gate` compares against the base ref and fails. **If the window catches something, it is working correctly.** Go back
 to §2 before writing a bypass.
@@ -174,7 +174,7 @@ An invalid entry has no bypass effect.
 ### 7. Report
 
 The versions upgraded, the versions the window held back with the dates they clear, the triage verdict if triage ran,
-and the output of each gate. **Do not commit or push.**
+the output of each gate you ran, and the gates left to CI. **Do not commit or push.**
 
 ## Notes
 
@@ -195,7 +195,7 @@ and the output of each gate. **Do not commit or push.**
 - [ ] If a runtime was upgraded, ran `make ai-versions-apply` (sent `go` to `$go-upgrade`)
 - [ ] If an `npm:` tool was upgraded, ran `make ai-versions-apply` and `make ai-node-tools-lock`, and `make ai-node-tools-lock-check` passed
 - [ ] If a `pypi:` tool was upgraded, ran `make ai-versions-apply` and `make ai-py-lock`, and `make ai-py-lock-check` passed
-- [ ] Ran `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` and reported the output
-      as is
+- [ ] Ran `tool-cooldown-audit` / `gate` and reported the output as is, and reported `versions-check` / `go-lint` / `go-test`
+      as 「CI で確かめる」
 - [ ] If a bypass was written, wrote its reason and expiry
 - [ ] Did not commit / push

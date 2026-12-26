@@ -128,7 +128,6 @@ make ai-pin-images-check
 
 ```sh
 go -C scripts mod tidy
-make ai-go-tidy-check
 ```
 
 ### 7.（任意）Go モジュールの依存を更新する
@@ -148,13 +147,8 @@ major は自動で上げない（`go get -u` は設計上またがない）。
 
 ### 8. 検証
 
-```sh
-make ai-go-fmt-check
-make ai-go-lint
-make ai-go-test
-make ai-versions-check
-make ai-pin-images-check
-```
+`versions-check` は手順 4 で、`pin-images-check` は手順 5 で、照合するファイルを書いた直後に走らせた。ここでは繰り返さない。
+`go-tidy-check`、`go-fmt-check`、`go-lint`、`go-test` は CI に委ね、「CI で確かめる」と報告する。検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。
 
 `make` が `go: command not found` で落ちるなら `$repo-ops` §1。落ちたゲートは、それ自身が報告した
 とおりに報告する —— **行や件数を落とすフィルタ越しに報告しない**。
@@ -162,7 +156,7 @@ make ai-pin-images-check
 ### 9. 報告
 
 上げた版、写しが揃ったこと、digest の状態（貼り直せたか、窓で止まったか、止まったならいつ明けるか）、
-依存を更新したならその範囲、各ゲートの判定。**commit も push もしない** —— `$commit` と `$submit-pr` が
+依存を更新したならその範囲、走らせたゲートの判定、CI に委ねたゲート。**commit も push もしない** —— `$commit` と `$submit-pr` が
 その持ち主である。
 
 ## 注記
@@ -185,8 +179,7 @@ make ai-pin-images-check
 - [ ] `make ai-mise-lock` で `mise.lock` を書き直し、`versions-check` が通った
 - [ ] digest を貼り直した。**rule 3 で閉じたなら、それが新しいイメージに対する期待される結果である**
       —— 待つか `days=0` かを人へ返し、無理に通さず、タグと digest のずれを残していない
-- [ ] `go -C scripts mod tidy` + `make ai-go-tidy-check`
+- [ ] `go -C scripts mod tidy`
 - [ ] （任意）依存の更新を 利用者との対話で確認し、`go-cooldown-gate` の判定を報告した
-- [ ] `go-fmt-check` / `go-lint` / `go-test` / `versions-check` / `pin-images-check` を走らせ、
-      出力をそのまま報告した
+- [ ] `versions-check` / `pin-images-check` の出力をそのまま報告し、`go-tidy-check` / `go-fmt-check` / `go-lint` / `go-test` は「CI で確かめる」と報告した。
 - [ ] commit / push をしていない

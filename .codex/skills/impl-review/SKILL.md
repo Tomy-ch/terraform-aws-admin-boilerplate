@@ -6,7 +6,7 @@ description: >-
 
 # Impl Review
 
-Independent, adversarial, **different-model** code review you can run locally. The implementer's own model has blind spots; the whole point is to review with another model so those blind spots get caught. Built on the finder → verify pattern, plus a mechanical stage that runs the gates the change touches instead of predicting what they would say.
+Independent, adversarial, **different-model** code review you can run locally. The implementer's own model has blind spots; the whole point is to review with another model so those blind spots get caught. Built on the finder → verify pattern, plus a mechanical stage that reads what CI's gates said about the change instead of predicting it.
 
 ## When to Use
 
@@ -215,12 +215,18 @@ Give each finding and its base ref to a separate review-verifier with the select
 - Keep **CONFIRMED** and **PLAUSIBLE** findings. Drop **REFUTED** (but keep a count for the report).
 - For a critical/high finding where a single verdict feels shaky, spawn 2–3 verifiers and go by majority — diversity beats one opinion on the findings that matter.
 
-## Step 4 — Mechanical Verification (actually run the gates)
+## Step 4 — Mechanical Verification (read what the gates said)
 
-**Deterministic check output outranks the lenses' reports.** Actually run the gates that match the areas touched, and
-put their results in the report. Never write "it should pass" without running them.
+**Deterministic check output outranks the lenses' reports.** Put what the gates of the areas touched said in the report.
+The place to read it is the Pull Request's CI: when the head under review has a Pull Request, read each gate's result there
+(`gh pr checks <n>`, and the failed step's log). When CI has not reported on that head yet, or there is no Pull Request, write
+「CI で確かめる」 for the gate. Never write "it should pass" for a gate nobody ran.
 
-| Area touched | What to run |
+*Commands to use* in `AGENTS.md` decides whether to run a check locally. In this skill that means one case:
+a single gate settles whether a finding is right. Run that gate once, over the smallest scope that settles it, after the
+findings are collected.
+
+| Area touched | Gates that judge it |
 | --- | --- |
 | `scripts/**` | `make ai-go-test` / `make ai-go-lint` / `make ai-go-fmt-check` / `make ai-test-mapping` / `make ai-cover-gate` |
 | `docs/adr/**` / `usecases/*/docs/adr/**` | `make ai-adr-lint` |
@@ -230,10 +236,10 @@ put their results in the report. Never write "it should pass" without running th
 | `*.md` | `make ai-md-lint`; also `make ai-skill-lint` for `.claude/skills/**` or `.codex/skills/**` |
 | `usecases/**` / `modules/**` | `make ai-ref-record-lint` |
 | `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
-| `.makefiles/terraform/**` / `scripts/terraform/tf-gates/**` / `scripts/terraform/tf-policy/**` | `make ai-tf-validate` (run the canary before the main sweep) / `make ai-tf-policy` |
+| `.makefiles/terraform/**` / `scripts/terraform/tf-gates/**` / `scripts/terraform/tf-policy/**` | `make ai-tf-validate` (canary and main sweep) / `make ai-tf-policy` |
 
-**Before running, confirm with `make help` that each target exists** (match the name with `ai-` removed). This table is the
-current wiring; do not report having run a target that `make` does not have. What is not wired is owned by `AGENTS.md` *Current wiring state*
+**Before naming a gate, confirm with `make help` that the target exists** (match the name with `ai-` removed). This table is the
+current wiring; do not report a result for a target that `make` does not have. What is not wired is owned by `AGENTS.md` *Current wiring state*
 — writing "passed" for something that does not exist is the report this skill must avoid most.
 
 **Report results exactly as they themselves reported.** Do not report through a filter that drops lines or counts.
@@ -248,7 +254,8 @@ Produce one Japanese report:
 
 スコープ: <base>...HEAD（<N> files） / lens: <実際に走らせた lens のみを列挙>
 実行形態: <委任 / 同じセッションで役を実行>
-実行したゲート: <走らせた make ターゲットと、それぞれの判定>
+ゲートの結果: <CI で読んだゲートと判定（head の SHA） / 手元で走らせたゲートと判定>
+CI で確かめるゲート: <まだ結果の無いゲート。無ければ「無し」>
 未監査の観点: テスト（$test-review）・コメント（$settle-comments）は本スキルの対象外
 
 ### CONFIRMED（要対応）
@@ -262,7 +269,7 @@ Produce one Japanese report:
 
 ### 補足
 - REFUTED: <n> 件（finder が挙げたが verifier が否定）
-- 走らせなかったゲートと、その理由（触れていない区分 / 未配線）
+- 対象外のゲートと、その理由（触れていない区分 / 未配線）
 - 他スキルが所管する観点として気づいた点（あれば。所管スキル名を添える）
 ```
 
@@ -276,7 +283,7 @@ Phase Protocol, and this line only records what this run did not cover.
 
 Order by **tier first, then severity within the tier**, CONFIRMED before PLAUSIBLE (Precedence rule 1).
 Mark every finding that is waiting on a higher-tier decision as `保留` and name what it waits on
-(rule 2). Always state which gates ran and which did not — silent omission reads as "covered everything" when it was not.
+(rule 2). Always state which gates reported and which are left to CI — silent omission reads as "covered everything" when it was not.
 
 End the review by gathering the verified findings into the Japanese report. Whether to post to the PR is the user's decision, and the user does the posting.
 
