@@ -72,6 +72,27 @@ func freeSoon(t *testing.T, lock string) bool {
 	return lockFree(t, lock)
 }
 
+// lingerTurns は、lingering の子孫が待つ回数の上限です（1回は 0.02 秒以上）。freeSoon の2秒より十分に長く置く。
+const lingerTurns = 3000
+
+// lingering は、段が終わった後も錠の fd を持って残る子孫を起こす sh の台本と、その子孫を終わらせる関数を返します。
+// 子孫は、終わらせる前に lingerTurns 回を待ち切るか一時ディレクトリが消えれば自分で抜ける。待ち切ったときは印を残し、
+// 終わらせる関数がその印を見てテストを落とす。
+func lingering(t *testing.T) (string, func()) {
+	t.Helper()
+	dir := t.TempDir()
+	end, expired := filepath.Join(dir, "end"), filepath.Join(dir, "expired")
+	t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
+	script := fmt.Sprintf("(i=0; while [ -d '%s' ] && [ ! -e '%s' ]; do "+
+		"[ \"$i\" -lt %d ] || { : > '%s'; exit 1; }; i=$((i+1)); sleep 0.02; done) >/dev/null 2>&1 &", dir, end, lingerTurns, expired)
+
+	return script, func() {
+		t.Helper()
+		assert.NoFileExists(t, expired, "子孫が、終わらせる前に待ちの上限に達した")
+		require.NoError(t, os.WriteFile(end, nil, 0o600))
+	}
+}
+
 // fakeDocker は、起動した段と operand を記録します。images はイメージの名前から label のハッシュへの写しで、既定の
 // 組み立てでは lose が偽なら登録し、appear が真なら台本の終わり方によらず登録する。
 type fakeDocker struct {

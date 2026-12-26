@@ -514,9 +514,8 @@ func Test_ensureImage(t *testing.T) {
 	t.Run("組み立ての子は錠の fd を継ぎ、残る子孫が終わるまで錠を手放さない", func(t *testing.T) {
 		t.Parallel()
 		// 継がないと、この process だけが落ちたときに、子の組み立ての途中で錠が外れる。
-		end := filepath.Join(t.TempDir(), "end")
-		t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
-		f := &fakeDocker{appear: true, build: "(while [ -d '" + filepath.Dir(end) + "' ] && [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
+		script, end := lingering(t)
+		f := &fakeDocker{appear: true, build: script}
 		d, img, st := setup(t, f)
 
 		_, err := ensureImage(context.Background(), st, img, d)
@@ -524,7 +523,7 @@ func Test_ensureImage(t *testing.T) {
 		require.NoError(t, err)
 		lock := st.path(img, ".build")
 		assert.False(t, freeSoon(t, lock), "子孫がまだ組み立てているのに、次の組み立てが錠を取れる")
-		require.NoError(t, os.WriteFile(end, nil, 0o600))
+		end()
 		assert.Eventually(t, func() bool { return lockFree(t, lock) }, 10*time.Second, 20*time.Millisecond)
 	})
 }
@@ -715,16 +714,15 @@ func Test_runPrune(t *testing.T) {
 
 	t.Run("消す子にも錠を継がせる", func(t *testing.T) {
 		t.Parallel()
-		end := filepath.Join(t.TempDir(), "end")
-		t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
-		f := &fakeDocker{remove: "(while [ -d '" + filepath.Dir(end) + "' ] && [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
+		script, end := lingering(t)
+		f := &fakeDocker{remove: script}
 		d, use := used(t, f, pruneAfter)
 
 		_, err := run(context.Background(), []string{"prune"}, d)
 
 		require.NoError(t, err)
 		assert.False(t, freeSoon(t, use), "prune だけが先に落ちると、消し終わる前に次の起動が始まる")
-		require.NoError(t, os.WriteFile(end, nil, 0o600))
+		end()
 		assert.Eventually(t, func() bool { return lockFree(t, use) }, 10*time.Second, 20*time.Millisecond)
 	})
 
