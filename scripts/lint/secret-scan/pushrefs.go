@@ -72,8 +72,8 @@ func readPushRefs(in io.Reader) (refs []pushRef, deleted int, err error) {
 		}
 		i := len(f) - pushLineFields + 1
 		ref := pushRef{name: strings.Join(f[:i], " "), oid: f[i]}
-		if !gitrev.IsHash(ref.oid) {
-			return nil, 0, xerrors.Wrapf(errInput, "pre-push の stdin の行 %q の local oid が object 名ではありません", s.Text())
+		if !gitrev.IsHash(ref.oid) || !gitrev.IsHash(f[len(f)-1]) {
+			return nil, 0, xerrors.Wrapf(errInput, "pre-push の stdin の行 %q の oid が object 名ではありません", s.Text())
 		}
 		if strings.Trim(ref.oid, "0") == "" {
 			deleted++

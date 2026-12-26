@@ -35,6 +35,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 
@@ -72,8 +73,8 @@ var entries = map[string]bool{
 	"actions-mise-pin-lint":   false,
 }
 
-// configName は、lefthook が設定として読むファイルの名前です。拡張子は問いません（読む拡張子は lefthook の版で増えうる）。
-var configName = regexp.MustCompile(`^\.?lefthook(-local)?\.`)
+// configName は、lefthook が設定として読むファイルの名前です。
+var configName = regexp.MustCompile(`^\.?lefthook(-local)?\.(ya?ml|jsonc?|toml)$`)
 
 var (
 	errUsage      = xerrors.New("引数が正しくありません")
@@ -152,7 +153,7 @@ func otherConfigs(config string) ([]string, error) {
 	var out []string
 	for _, d := range []string{dir, filepath.Join(dir, ".config")} {
 		es, err := os.ReadDir(d)
-		if errors.Is(err, fs.ErrNotExist) && d != dir {
+		if d != dir && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) {
 			continue
 		}
 		if err != nil {

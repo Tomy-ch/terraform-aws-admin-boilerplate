@@ -191,7 +191,8 @@ func Test_readPushRefs(t *testing.T) {
 	})
 
 	for name, in := range map[string]io.Reader{
-		"欄が足りない":            strings.NewReader("refs/heads/x " + sha + " refs/heads/x\n"),
+		"欄が足りない": strings.NewReader("refs/heads/x " + sha + " refs/heads/x\n"),
+		"削除の行が remote oid の手前で切れている": strings.NewReader("(delete) " + zeroOID + " refs/heads/x "),
 		"空行":                strings.NewReader("\n"),
 		"oid が object 名でない": strings.NewReader("refs/heads/x HEAD refs/heads/x " + zeroOID + "\n"),
 		"途中で読めなくなる":         iotest.ErrReader(errors.New("boom")),

@@ -160,7 +160,18 @@ func Test_otherConfigs(t *testing.T) {
 	t.Run("名前の似たファイルは数えない", func(t *testing.T) {
 		t.Parallel()
 		p := write(t, covering())
-		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(p), "lefthook-notes.md"), nil, 0o600))
+		for _, name := range []string{"lefthook-notes.md", ".lefthook.yaml.bak"} {
+			require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(p), name), nil, 0o600))
+		}
+		got, err := otherConfigs(p)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run(".config がファイルなら、読む設定は無い", func(t *testing.T) {
+		t.Parallel()
+		p := write(t, covering())
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(p), ".config"), nil, 0o600))
 		got, err := otherConfigs(p)
 		require.NoError(t, err)
 		assert.Empty(t, got)
