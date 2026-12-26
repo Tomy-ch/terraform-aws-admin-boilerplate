@@ -93,7 +93,7 @@
 commit の前に統括へ出す。承認済みの字面から外れる変更は、狭める向きでも停止点である。
 
 - 承認を待つ間、実装は作業ツリーに置いたまま commit しない（または、まだ始めない）。
-- 承認が出たら、**「ADR だけの commit」を先頭に**積み、その後に実装の commit を積む。
+- 承認が出たら、**承認された字面だけの commit を先頭に**積み、その後に実装の commit を積む。
 - 承認の前に、その字面を commit しない。
 
 禁止は `AGENTS.md` *Git 規約* が持つ（force push、rebase、amend、保護ブランチの checkout）。加えて、リリース線と
@@ -276,7 +276,7 @@ head を返すとき、統括から merge の知らせを受けたとき、担�
 ## 10. 自分の worktree の片付けの前の段
 
 `merge 済` で始め（§2 の手順9）、次の worktree を切る前に終える。終わった worktree を残さないためである。省くのは、次の担当を同じ
-worktree で続ける間だけである。畳むときは、統括の指示で始める。worktree を外すのも、`local.md` *作業場所* がそう述べるときに
+worktree で続けると統括が述べたときだけである。畳むときは、統括の指示で始める。worktree を外すのも、`local.md` *作業場所* がそう述べるときに
 branch を消すのも、統括である。worker は、自分が中にいる worktree を外せない。
 
 1. 残したい記録（計画、レビューの記録、Codex の出力）を、本体の checkout の
@@ -286,6 +286,7 @@ branch を消すのも、統括である。worker は、自分が中にいる wo
 
    ```sh
    gh pr view <PR> --json state -q .state
+   git fetch origin <線>
    git log --oneline "origin/<線>..HEAD"
    git status --short --ignored
    ```

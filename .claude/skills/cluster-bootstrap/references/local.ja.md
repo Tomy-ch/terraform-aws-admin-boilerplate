@@ -39,8 +39,8 @@
 
   - `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
     確かめる。残っているのが、手順4が失ってよいとするものだけなら `--force` で外す。
-  - 外す途中で「Permission denied」で落ち、残ったのが Go の module cache だけなら（ファイルが書き込み禁止である）、その worktree の
-    パスに `chmod -R u+w` を当て、パスを消し、`git -C "$ROOT" worktree prune` を打つ。
+  - worktree の中の Go の module cache は書き込み禁止で、外す途中に「Permission denied」で止まる。外す前に、その cache に
+    `chmod -R u+w` を当てる。既に止まっていて、`git worktree list` にそのパスが無ければ、同じことをしてからパスを消す。
   - `branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけのことがあるので、線の祖先であることを確かめてから
     `-D` で消す。
 - リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
@@ -81,7 +81,7 @@
 ## レビュー
 
 - draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。応答の commit は、push の前に
-  `--no-comment` で再レビューし、1回の push にまとめる。push のたびに CI がもう1回走るからである。
+  再レビューし（`/impl-review` には `--no-comment` を渡す）、1回の push にまとめる。push のたびに CI がもう1回走るからである。
 - Codex の手順は `.claude/skills/impl-review/references/codex-reviewer.md` と
   `.claude/skills/impl-review/references/codex-run.md` にある。モデルの推奨は後者の §2 にある。
 - 変更を `高` にする境界は、アカウントとユースケースである。
@@ -121,9 +121,10 @@
 
 ## 片付けに足す段
 
-- network は、その worktree の compose project のものである。`docker network rm <worktree 名>_default` で、「merge 可」の前に消し、
-  後の実行がまた作っていれば片付けでも消す。container がつながっている間は命令が断るので、そのまま残す。
-  他の窓の分まで消す prune はしない。
+- network は、その worktree の compose project のものである。`/submit-pr` の Step 10 のコマンドで、「merge 可」の前と、片付けのときに
+  消す。container がつながっているものは残る。他の窓の分まで消す prune はしない。
+- `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。統括は、そこで動く hook が回収するまで worktree を残す。よそへ写した
+  ものは読まれない。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻

@@ -263,8 +263,8 @@ Removing a worktree also deletes the gitignored `tmp/` inside it (plans, review 
 be restored. Even a merged, long-unchanged worktree may be the record store for some other work.
 
 **After a merge, one finished assignment is cleaned up by steps 3 and 4 alone**, and `merge 済` stands for the instruction of step 3. The
-report of the window that used the worktree is enough, unless the worktree also holds another window's records: then wait for that
-window's answer too. A wind-down takes every step.
+report of the window that used the worktree is enough. When another window's records are in it, or it is not known whose they are, do
+step 1 first. A wind-down takes every step.
 
 1. **Query every live window** (busy and idle alike). Show the list to be removed and ask "is there any record you
    want to keep here?". **Remove nothing until every window has answered.**
@@ -272,7 +272,8 @@ window's answer too. A wind-down takes every step.
    context is lost.
 3. **Instruct each worker to do the pre-cleanup steps.** `/cluster-worker` §10 owns the procedure. The worker does not invoke this skill.
 4. On receiving the report, the lead removes that worker's worktree from its own worktree. Keep it while its PR is open, while it
-   holds a commit that is not on the line or an uncommitted change, or while a window or a terminal is in it. Remove only on one of these two reports:
+   holds a commit that is not on the line or an uncommitted change, or while a window or a terminal is in it: a window leaves by moving to its next
+   worktree, or the owner closes it. Remove only on one of these two reports:
    - `退避完了（<写した先>）`: **first look at the copy with `ls -A <写した先>`. If it is empty or missing, do not remove the
      worktree**; return it to the worker.
    - `保存対象なし`: there is no copy to look at.
@@ -284,8 +285,7 @@ window's answer too. A wind-down takes every step.
    as those in `local.md` *Steps added to the cleanup*) and a `tmp/` that passed the check above (its copy is there, or it was
    reported as `保存対象なし`). If anything else remains, do not remove the worktree; return it to the worker. When that section gives no command, keep the
    worktree and ask the owner; step 5 waits until the worktree is gone.
-5. Remove the row from the assignments section of the ledger and write the time it was wound down. The owner closes
-   the window.
+5. Remove the row from the assignments section of the ledger and write the time it was wound down.
 
 ## Definition of Done
 

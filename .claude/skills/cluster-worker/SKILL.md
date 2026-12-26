@@ -107,7 +107,7 @@ commit, with the before and after drafts and the paragraphs left unchanged with 
 from approved wording is a stop point, even when it narrows.
 
 - While waiting for approval, keep the implementation in the working tree and do not commit it (or do not start it yet).
-- Once approved, stack **an "ADR-only commit" first**, then stack the implementation commits after it.
+- Once approved, stack **a commit of only the approved wording first**, then stack the implementation commits after it.
 - Do not commit such wording before approval.
 
 The prohibitions are owned by `AGENTS.md` *Git conventions* (force push, rebase, amend, checkout of a protected
@@ -307,8 +307,8 @@ When the lead asks for collection (`/cluster-lead` §9), and at each cleanup (§
 
 ## 10. The steps before your worktree is cleaned up
 
-Start at `merge 済` (§2 step 9) and finish before the next worktree is cut, so that no finished worktree stays. Skip it only while
-your next assignment goes on in the same worktree. In a wind-down, start at the lead's instruction. The lead
+Start at `merge 済` (§2 step 9) and finish before the next worktree is cut, so that no finished worktree stays. Skip it when the
+lead says that your next assignment goes on in the same worktree. In a wind-down, start at the lead's instruction. The lead
 removes the worktree, and the branch where `local.md` *Workspace* says so: a worker cannot remove the worktree it is in.
 
 1. Copy the records you want to keep (plans, review records, Codex output) to
@@ -318,6 +318,7 @@ removes the worktree, and the branch where `local.md` *Workspace* says so: a wor
 
    ```sh
    gh pr view <PR> --json state -q .state
+   git fetch origin <線>
    git log --oneline "origin/<線>..HEAD"
    git status --short --ignored
    ```

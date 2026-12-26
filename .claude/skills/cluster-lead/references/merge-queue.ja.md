@@ -39,7 +39,7 @@ gh pr checks <PR> --json name,state,link
 - **自動の PR（Dependabot など）には、その記録を書く worker がいない。** 統括がその head の差分を全部読み、「省略と見積もり」を
   見出しにした PR のコメントに記録を書く。head の SHA、何が変わったか、何を確かめたか、省いたスキルのそれぞれ、理由、見積もりを
   書く。本文は自動の側が書き直すことがあるので、残る写しはコメントである。`AGENTS.md` が本文への記録を求める所では、本文にも
-  同じ記録を書き、merge の前に、残っていることを確かめる。厳しい規則 *Choice of reviews* が有効なら、その §3 をここにも当てる。コメントがレビューの記録の代わりになるのは、次がすべて成り立つときだけである。この節のほかの項は、そのまま当てる。
+  同じ記録を書き、merge の前に、残っていることと、その編集で起動した CI が緑であることを確かめる。厳しい規則 *Choice of reviews* が有効なら、その §3 をここにも当てる。コメントがレビューの記録の代わりになるのは、次がすべて成り立つときだけである。この節のほかの項は、そのまま当てる。
   - PR と、その commit のすべてが、自動のものである。次の命令は `true` と、commit ごとの作者のログイン名を出す。ほかの誰かが
     足した commit は、先に両方のレビューに掛ける。
 
@@ -97,7 +97,7 @@ gh pr checks <PR> --json name,state,link
 
 ### 2.3 続けて merge する
 
-- **merge のたびに、その前に、線に自分の検証が在れば結果を読む。** 赤い間は、その直しだけを merge する。赤い線は昇格を止め、次の merge が何を壊したかも
+- **merge のたびに、その前に、線に自分の検証が在れば、終わった run のうち最後の結果を読む。** 赤い間は、その直しだけを merge する。赤い線は昇格を止め、次の merge が何を壊したかも
   隠すからである。
 - 取り込み直しなしで続けて merge する。ruleset が最新の base を求めない（`local.md` *名前*）間に限る。CI が終わっていない PR は待ち、fail か
   衝突した PR は飛ばして worker に返す。衝突は `mergeable` の CONFLICTING で読む。draft が CLEAN・UNSTABLE か
@@ -152,7 +152,7 @@ gh pr checks <PR> --json name,state,link
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して
   コメントする。
 - 合図の台帳を照らし、merge したらすぐ、渡した worker に `merge 済` を返す。worker はその返事で merge の時刻を打刻し、
-  worktree の片付けを始める。報告を受けたら、worktree を外す（`/cluster-bootstrap` §4）。
+  worktree の片付けを始める。次の担当を同じ worktree で続けるかも、その返事に書く。報告を受けたら、worktree を外す（`/cluster-bootstrap` §4）。
   昇格の結果は別に知らせる。
 
 ## 4. 待ちの仕掛け

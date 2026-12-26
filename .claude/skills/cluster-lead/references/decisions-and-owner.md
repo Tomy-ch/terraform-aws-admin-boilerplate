@@ -29,7 +29,7 @@ recording them. `local.md` is `.claude/skills/cluster-bootstrap/references/local
   adds goes under `統括の判断` (`/cluster-worker` §4 owns both headings).
 - **For ADR wording, show it before and after, and always include an option to choose "see the full text first".**
 - When a change needs the owner's approval, ask in one question for the wording and for the merge once CI is green. The answer
-  covers the wording that was shown and the merge of a PR that carries it, and nothing else. When the stricter rule *Merge* is on, its §2 still asks for the merge.
+  covers only what it says, for the wording shown and the PR that the question named. When the stricter rule *Merge* is on, its §2 still asks for the merge.
 - When the owner answers conditionally ("X if there is no problem"), confirm that no problem matching the condition
   exists before proceeding. If one does, the answer no longer covers the operation: do not proceed, in that form or in
   another. Ask the owner again, with what broke the condition and the options that remain. Only what the answer itself says

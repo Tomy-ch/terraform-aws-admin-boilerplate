@@ -39,8 +39,8 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 
   - When `worktree remove` refuses with "modified or untracked files", check the contents with
     `git -C <worktree> status --short --ignored`. If all that remains is what step 4 allows to be lost, remove it with `--force`.
-  - When the removal fails halfway with "Permission denied" and only a Go module cache is left (its files are read-only), run
-    `chmod -R u+w` on that worktree's path, delete the path, then run `git -C "$ROOT" worktree prune`.
+  - A Go module cache inside the worktree is read-only and stops the removal halfway with "Permission denied". Run `chmod -R u+w` on
+    that cache before removing. If it already stopped and `git worktree list` no longer shows the path, do the same and delete the path.
   - When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm it is an ancestor of
     the line, then delete it with `-D`.
 - When deleting a remote branch, push from a worktree close to the tip of the release line (pre-push fails from the bare
@@ -80,7 +80,7 @@ None of the rules in `.claude/skills/cluster-bootstrap/references/stricter-rules
 
 ## Reviews
 
-- Open the draft PR first. Run both reviews once its CI is green, on that head. Re-review the response commits before the push, with `--no-comment`, and put them
+- Open the draft PR first. Run both reviews once its CI is green, on that head. Re-review the response commits before the push (`/impl-review` with `--no-comment`), and put them
   into one push: each push runs CI again.
 - The procedure for Codex is in `.claude/skills/impl-review/references/codex-reviewer.md` and
   `.claude/skills/impl-review/references/codex-run.md`. The model recommendation is in §2 of the latter.
@@ -123,9 +123,11 @@ When the PR touched a file that the promotion admission reads
 
 ## Steps added to the cleanup
 
-- The network is the one of the worktree's compose project. Delete it with `docker network rm <worktree-name>_default`, before `merge 可`
-  and again in the cleanup if a later run made it. The command refuses while a container is attached; leave it then.
-  Do not prune, which would also delete other windows' networks.
+- The networks are those of the worktree's compose project. Delete them with the commands of `/submit-pr` Step 10, before `merge 可`
+  and again in the cleanup. They leave a network that a container is attached to. Do not prune, which would also delete other
+  windows' networks.
+- When `tmp/closed-loop/staged/` still holds a stamp, say so in the report. The lead keeps the worktree until a hook there has
+  collected it; a copy elsewhere is not read.
 - Untracked tool workspaces that may remain are `.mise/` and the like.
 
 ## Stamp after the merge
