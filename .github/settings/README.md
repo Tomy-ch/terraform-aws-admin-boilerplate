@@ -97,6 +97,7 @@ A person writes the files. `make repo-settings-apply` generates only two regions
 - `do_not_enforce_on_create` is missing or is not the value in the table, or the ruleset of a deploy branch does not state `strict_required_status_checks_policy` as `false`
 - `rulesets/` contains a `.json` other than the declared rulesets (it is neither applied nor reconciled, and reads as if a protection that should be gone were still declared)
 - `plan_env` in `checks.json` names an env that has no deploy branch with `env` (that plan is required nowhere)
+- A key contains anything other than lowercase letters, digits and `_`, or is duplicated (the value checked and the value sent to GitHub could differ)
 - Missing declared content of the rules below (required approval count, bypass enumeration, `enforcement`, `target`, an explicitly empty `exclude`, `integration_id`)
 
 The declared content of each rule is as follows.
@@ -119,7 +120,7 @@ In a repository with nobody able to approve, a person lowers only the actual req
 
 `make setup-branch-protection-apply` restores a ruleset whose required approval count is lower than the declaration to the declared value. Therefore, do the following after every apply.
 
-1. In the applied tree, send every ruleset with the approval count set to 0, with administrator credentials. The declaration files do not change. Confirm that the output has one line per file in `rulesets/` and that every line ends in 0
+1. In the applied tree, send every ruleset with the approval count set to 0, with administrator credentials. The declaration files do not change. The command sends to the repository `gh` resolves for the clone; if you passed another one to the apply with `REPO_SETTINGS_REPO` or `GITHUB_REPOSITORY`, replace `{owner}/{repo}` with it. Confirm that the output has one line per file in `rulesets/` and that every line ends in 0
 
    ```sh
    ls .github/settings/rulesets/*.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
@@ -138,7 +139,7 @@ In a repository with nobody able to approve, a person lowers only the actual req
 A Pull Request that renames the job behind the required context of the line rulesets (`release.json`, `hotfix.json`) reports only the new name, while the actual ruleset still requires the old one, so it cannot be merged first and applied afterwards. A person applies the declaration just before the merge.
 
 1. Get the Pull Request to where the new context and every other check succeed, and stop other merges into the lines
-2. In the tree of that Pull Request, replace only the line rulesets with administrator credentials. When the actual required approval count is not lowered, use `make setup-branch-protection-apply`. When it is lowered, that target also restores the count ("Lowering only the actual required approval count"), so send the two with the count set to 0
+2. In the tree of that Pull Request, replace only the line rulesets with administrator credentials. Do not use `make setup-branch-protection-apply`: it also sends every other ruleset the Pull Request changes, and restores a lowered approval count ("Lowering only the actual required approval count"). If the actual required approval count is not lowered, change the `= 0` in the command to the declared count
 
    ```sh
    ls .github/settings/rulesets/release.json .github/settings/rulesets/hotfix.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
