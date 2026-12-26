@@ -40,7 +40,8 @@
   - `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
     確かめる。残っているのが、手順4が失ってよいとするものだけなら `--force` で外す。
   - worktree の中の Go の module cache は書き込み禁止で、外す途中に「Permission denied」で止まる。外す前に、その cache に
-    `chmod -R u+w` を当てる。既に止まっていて、`git worktree list` にそのパスが無ければ、同じことをしてからパスを消す。
+    `chmod -R u+w` を当てる。既に止まっていたら、残っているのがその cache だけで、`git worktree list` にそのパスが無いときに限り、
+    同じことをしてからパスを消す。
   - `branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけのことがあるので、線の祖先であることを確かめてから
     `-D` で消す。
 - リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
@@ -123,8 +124,8 @@
 
 - network は、その worktree の compose project のものである。`/submit-pr` の Step 10 のコマンドで、「merge 可」の前と、片付けのときに
   消す。container がつながっているものは残る。他の窓の分まで消す prune はしない。
-- `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。統括は、そこで動く hook が回収するまで worktree を残す。よそへ写した
-  ものは読まれない。
+- `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を閉じたときで、よそへ
+  移ったときではない。よそへ写したものは読まれない。統括は、そのディレクトリが空になってから worktree を外す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻

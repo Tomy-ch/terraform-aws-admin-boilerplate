@@ -267,7 +267,8 @@ report of the window that used the worktree is enough. When another window's rec
 step 1 first. A wind-down takes every step.
 
 1. **Query every live window** (busy and idle alike). Show the list to be removed and ask "is there any record you
-   want to keep here?". **Remove nothing until every window has answered.**
+   want to keep here?". **Remove nothing until every window has answered
+   and each record it wants kept is copied and checked (`/cluster-worker` §10 step 1).**
 2. In the same round, ask for know-how collection (`/cluster-lead` §9). When a window closes, the know-how in its
    context is lost.
 3. **Instruct each worker to do the pre-cleanup steps.** `/cluster-worker` §10 owns the procedure. The worker does not invoke this skill.

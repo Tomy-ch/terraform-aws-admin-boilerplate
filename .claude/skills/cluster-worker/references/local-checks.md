@@ -1,7 +1,7 @@
 # Local checks (worker)
 
 This is the detail of `/cluster-worker` §6. Which layer detects what is owned by ADR-0401 decision 4, and the tool
-assignment by ADR-0501 decision 4. What to run at minimum after changing Terraform is owned by `AGENTS.md` *Commands to
+assignment by ADR-0501 decision 4. What a change to Terraform passes before the merge is owned by `AGENTS.md` *Commands to
 use*. What is written here is what is left to run locally in a cluster, and the pitfalls hit in this repository.
 
 **Checks run in CI (`/cluster-worker` §6).** A line below that says how to run a check applies only when an exception there lets

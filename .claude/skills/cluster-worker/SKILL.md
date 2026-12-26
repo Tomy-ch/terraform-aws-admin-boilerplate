@@ -230,7 +230,7 @@ Add the lines that `local.md` *Lines added to the merge report* gives, in the ca
   same head instead, after the push if the head is not pushed yet. Run locally only:
   - the hooks that a commit or a push starts, and the secret scans before a push (`.claude/skills/cluster-worker/references/git-pr.md` §3);
   - the regeneration of generated files, and the check that says whether it is needed;
-  - a check that CI does not run, such as the public-text scan (§7), a mutation, or a tree CI never sees;
+  - a check that CI does not run, such as the public-text scan (§7), runtime confirmation, a mutation, or a tree CI never sees;
   - one run, in the smallest scope that shows it, to fix a failure CI reported;
   - formatting the files you changed, in the form that rewrites them (the form that only checks is CI's);
   - compiling the packages you changed, never the whole repository. Compiling stands in for no other check.
@@ -318,8 +318,8 @@ removes the worktree, and the branch where `local.md` *Workspace* says so: a wor
 
    ```sh
    gh pr view <PR> --json state -q .state
-   git fetch origin <線>
-   git log --oneline "origin/<線>..HEAD"
+   git fetch origin <線> &&
+     git log --oneline "origin/<線>..HEAD"
    git status --short --ignored
    ```
 

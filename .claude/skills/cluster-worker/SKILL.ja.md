@@ -207,7 +207,7 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
   読む。まだ push していない head なら、push の後に読む。手元で走らせるのは次だけである。
   - commit か push が起動する hook と、push の前の秘密の走査（`.claude/skills/cluster-worker/references/git-pr.md` §3）
   - 生成物の作り直しと、それが要るかを言う検査
-  - CI が走らせない検査。公開の文面の走査（§7）、変異、CI が見ることの無い木など
+  - CI が走らせない検査。公開の文面の走査（§7）、実行時の確かめ、変異、CI が見ることの無い木など
   - CI が報告した失敗を直すための、それが分かる最小の範囲での1回
   - 変えたファイルの整形。書き換える形だけである（確かめるだけの形は CI が持つ）
   - 変えた package のコンパイル。リポジトリの全体には当てない。コンパイルは、ほかのどの検査の代わりにもならない
@@ -286,8 +286,8 @@ branch を消すのも、統括である。worker は、自分が中にいる wo
 
    ```sh
    gh pr view <PR> --json state -q .state
-   git fetch origin <線>
-   git log --oneline "origin/<線>..HEAD"
+   git fetch origin <線> &&
+     git log --oneline "origin/<線>..HEAD"
    git status --short --ignored
    ```
 

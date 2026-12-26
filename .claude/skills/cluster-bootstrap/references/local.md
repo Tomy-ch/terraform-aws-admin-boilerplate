@@ -40,7 +40,8 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
   - When `worktree remove` refuses with "modified or untracked files", check the contents with
     `git -C <worktree> status --short --ignored`. If all that remains is what step 4 allows to be lost, remove it with `--force`.
   - A Go module cache inside the worktree is read-only and stops the removal halfway with "Permission denied". Run `chmod -R u+w` on
-    that cache before removing. If it already stopped and `git worktree list` no longer shows the path, do the same and delete the path.
+    that cache before removing. If it already stopped, do the same and delete the path only when nothing but
+    that cache is left and `git worktree list` no longer shows the path.
   - When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm it is an ancestor of
     the line, then delete it with `-D`.
 - When deleting a remote branch, push from a worktree close to the tip of the release line (pre-push fails from the bare
@@ -126,8 +127,8 @@ When the PR touched a file that the promotion admission reads
 - The networks are those of the worktree's compose project. Delete them with the commands of `/submit-pr` Step 10, before `merge 可`
   and again in the cleanup. They leave a network that a container is attached to. Do not prune, which would also delete other
   windows' networks.
-- When `tmp/closed-loop/staged/` still holds a stamp, say so in the report. The lead keeps the worktree until a hook there has
-  collected it; a copy elsewhere is not read.
+- When `tmp/closed-loop/staged/` still holds a stamp, say so in the report. A hook collects it when the window is closed
+  in that worktree, not when it moves away, and a copy elsewhere is not read. The lead removes the worktree once the directory is empty.
 - Untracked tool workspaces that may remain are `.mise/` and the like.
 
 ## Stamp after the merge
