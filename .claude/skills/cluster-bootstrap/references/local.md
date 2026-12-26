@@ -49,8 +49,9 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 - **Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*), with `RUNNER_MODE=host`. An ai- target prints
   nothing on success, so read findings, counts, final verdict lines and printed commands from `tmp/ai-logs/<target>.txt`. Call
   targets whose output is itself the value (`make base-branch` and the like) bare.
-- Run local checks on the host. Leave anything run through docker to CI.
+- What `/cluster-worker` §6 still lets you run locally runs on the host. Leave anything run through docker to CI.
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
+- Commits run the hooks. Do not put `--no-verify` on any commit, merge commits included.
 - The push hooks run locally on every push; they are not left to CI. Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
   misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
@@ -77,6 +78,8 @@ None of the rules in `.claude/skills/cluster-bootstrap/references/stricter-rules
 
 ## Reviews
 
+- Open the draft PR first. Run both reviews once its CI is green, on that head. Put the response commits, already re-reviewed,
+  into one push: each push runs CI again.
 - The procedure for Codex is in `.claude/skills/impl-review/references/codex-reviewer.md` and
   `.claude/skills/impl-review/references/codex-run.md`. The model recommendation is in §2 of the latter.
 - The boundaries that make a change `高` are accounts and use cases.
@@ -188,7 +191,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 | File | Contents |
 | --- | --- |
 | `.claude/skills/cluster-lead/references/local-promotion.md` | promotion, tags and lines (lead) |
-| `.claude/skills/cluster-worker/references/local-checks.md` | choosing local checks, the light checks before handing back the head, and the pitfalls of tools, lint and tests |
+| `.claude/skills/cluster-worker/references/local-checks.md` | what is left to run locally, what to look at before handing back the head, and the pitfalls of tools, lint and tests |
 | `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR wording, issue drafts, public text, release notes |
 | `.claude/skills/cluster-worker/references/local-aws-terraform.md` | pitfalls of Terraform, IAM, Policy Test and AWS reads |
 | `.claude/skills/cluster-worker/references/local-promotion-compat.md` | changes that touch the promotion admission, egress, or the CI entry registry |

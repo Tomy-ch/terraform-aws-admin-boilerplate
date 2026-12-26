@@ -137,8 +137,9 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 Before sending the first brief, the lead asks the owner once for each row of the §2 table whose handling is
 "standing answer" (do not ask about the "cluster default", "the lead answers" or "stays with the owner" rows. Never make a stop-point or
 trip-wire row a standing answer) (you may batch them into AskUserQuestion). Copy the owner's answer text as is into
-the standing-answers section of the ledger. A row with no answer does not become a standing answer — every time that
-question comes up, raise it to the owner through the lead (`/cluster-lead` §3).
+the standing-answers section of the ledger. For a row with no answer, follow the handling written in the
+table, and put the row in line 5 of the first brief, as the lead's judgment. The push, the PR and the merge are the exception:
+without an answer, raise them to the owner every time.
 
 ### 1.5 The first brief
 
@@ -220,15 +221,15 @@ change — only who answers, and when, changes.
 | `/commit`, the pre-flight checks | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
 | `/commit`, proposing the grouping | Approval of the grouping | Standing answer: commit on the worker's proposal and write the grouping in the report |
 | `/commit`, executing each commit | How to back out of a failure | The lead answers |
-| `/commit`, the verification at the end | (Not a question) running the whole hook suite at once | Not run, by the owner's standing instruction. Each commit is made with `--no-verify` as `/commit`'s own mechanism does, and the full checks live in CI. Locally, only the changed parts (`/cluster-worker` §6) |
+| `/commit`, the verification at the end, where it has one | (Not a question) running the whole hook suite at once | Cluster default: not run; CI runs the checks (`/cluster-worker` §6). `local.md` *Checks and load* sets whether each commit runs the hooks (`.claude/skills/cluster-worker/references/git-pr.md` §2) |
 | `/impl-review`, confirming the scope | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<last-reviewed-commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
 | `/test-review`, resolving the scope | Scope, Codex model (there is no reviewer-model question) | Standing answer: the scope is the diff against the release line (same as above for a response round), and the Codex model is passed with `--codex-model` |
-| `/submit-pr`, the review gate before the push | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed |
+| `/submit-pr`, the review gate before the push | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed. `local.md` *Reviews* may instead have the draft PR opened before the review; then proceed without it. Where that section sets no time, the review comes first. Either way both reviews are finished before `merge 可` |
 | `/submit-pr`, detecting the PR and its base | The base of a new PR | Standing answer: the live release line |
 | `/submit-pr`, detecting the PR and its base | This branch's PR is MERGED or CLOSED | The lead answers |
 | `/submit-pr`, confirming with the user | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
 | `/submit-pr`, confirming with the user | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3) |
-| `/submit-pr`, the review after the PR | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
+| `/submit-pr`, the review after the PR | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body). When `local.md` *Reviews* has the draft PR opened first, the worker runs both reviews at this point (`/cluster-worker` §5) and records them in the body |
 | `/impl-issue`, closing out | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-queue.md` §3) |
 | `/settle-comments`, confirming the scope | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
@@ -242,8 +243,8 @@ change — only who answers, and when, changes.
 - **During a hotfix, the base of a new branch or a new PR stays with the owner**, whatever the rows above say. The lead gives the
   answer as the 分岐元 of the assignment, and the worker uses that base for the branch, the PR and what it takes in,
   in place of the base that the called skills resolve by themselves (`/resolve-merge` takes it as `--base`).
-- **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
-  the first brief goes to the lead.
+- **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row that lines 4 and 5 of
+  the first brief do not list goes to the lead.
 - **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers or
   cluster defaults
   into a single window.

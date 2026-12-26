@@ -121,8 +121,8 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 ### 1.4 常設の答えを訊く
 
 最初の指示を送る前に、統括は所有者に §2 の表のうち扱いが「常設の答え」の行ごとに1回ずつ訊く（「クラスタの既定」「統括が答える」「所有者のまま」の行は訊かない。停止点とトリップワイヤの行を常設の答えにしない）（AskUserQuestion にまとめてよい）。所有者の答えの
-文を、そのまま台帳の常設の答えの節に写す。答えの無い行は常設の答えにしない —— その問いは、出るたびに統括を通して
-所有者へ上げる（`/cluster-lead` §3）。
+文を、そのまま台帳の常設の答えの節に写す。答えの無い行は、表に書いてある扱いに従い、統括の判断として
+最初の指示の5行目に書く。例外は push・PR・merge で、答えが無ければ、出るたびに所有者へ上げる。
 
 ### 1.5 最初の指示
 
@@ -198,15 +198,15 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 | `/commit` の始める前の確かめ | 現在の branch の PR が merge 済み | 常設の答え: リリース線から新しい branch を切る |
 | `/commit` の分け方の提案 | 分け方の承認 | 常設の答え: worker の案で commit し、分け方を報告に書く |
 | `/commit` の commit の実行 | 失敗からの戻し方 | 統括が答える |
-| `/commit` の最後の検証 | （問いではない）hook の全体の一括 | 所有者の常設の指示で走らせない。各 commit は `/commit` 自身の仕組みどおり `--no-verify` で作られ、全体の検査は CI に置く。手元は変更箇所だけ（`/cluster-worker` §6） |
+| `/commit` の最後の検証（その段が在るとき） | （問いではない）hook の全体の一括 | クラスタの既定: 走らせない。検査は CI が走らせる（`/cluster-worker` §6）。commit ごとに hook を走らせるかは、`local.md` *検査と負荷* が決める（`.claude/skills/cluster-worker/references/git-pr.md` §2） |
 | `/impl-review` の範囲の確認 | 範囲、reviewer のモデル、Codex のモデル | 常設の答え: 範囲はリリース線との差分（応答の回は `<最後のレビューの commit>...HEAD`）、モデルは `.claude/skills/cluster-worker/references/review.md` §2、Codex のモデルは `--codex-model` で渡す |
 | `/test-review` の範囲の確認 | 範囲、Codex のモデル（reviewer のモデルの問いは無い） | 常設の答え: 範囲はリリース線との差分（応答の回は同上）、Codex のモデルは `--codex-model` で渡す |
-| `/submit-pr` の push の前のレビューの確認 | push の前のレビューの申し出 | 常設の答え: レビューは push の前に済んでいる（`/cluster-worker` §2）ので、進める |
+| `/submit-pr` の push の前のレビューの確認 | push の前のレビューの申し出 | 常設の答え: レビューは push の前に済んでいる（`/cluster-worker` §2）ので、進める。`local.md` *レビュー* は、レビューの前に draft の PR を開くと決めてよい。そのときは、レビューを待たずに進める。その節が時期を書いていなければ、レビューを先にする。どちらでも、2つのレビューは `merge 可` の前に済ませる |
 | `/submit-pr` の PR と base の検出 | 新しい PR の base | 常設の答え: 活きたリリース線 |
 | `/submit-pr` の PR と base の検出 | この branch の PR が MERGED・CLOSED | 統括が答える |
 | `/submit-pr` の利用者への確認 | 題・本文・push の承認（新しい PR を作るときと、既存の PR へ CI の直しなどを push するときの両方） | 常設の答え: worker が自分の feature branch へ push して PR を作る・更新する |
 | `/submit-pr` の利用者への確認 | PR を draft で開くか | 常設の答え: 必ず draft で開く。統括が merge の直前に ready にする（`.claude/skills/cluster-lead/references/merge-queue.md` §2.3） |
-| `/submit-pr` の PR の後のレビュー | PR の後のレビューの申し出 | 常設の答え: 走らせない（レビューは済み、記録は本文） |
+| `/submit-pr` の PR の後のレビュー | PR の後のレビューの申し出 | 常設の答え: 走らせない（レビューは済み、記録は本文）。`local.md` *レビュー* が draft の PR を先に開くと決めているときは、worker がここで2つのレビューを掛け（`/cluster-worker` §5）、本文に記録する |
 | `/impl-issue` の締めくくり | merge の後の引き継ぎのコメントと issue の close | 統括が答える: 統括が merge を知らせたら、worker が引き継ぎのコメントを書く。issue を閉じるのは統括で、merge 可の報告の判定（完了・一部・保留）に従う（`.claude/skills/cluster-lead/references/merge-queue.md` §3） |
 | `/settle-comments` の範囲の確認 | 範囲と適用の形 | 常設の答え: `--apply` と、範囲（リリース線との差分で変わったファイル）を引数で渡す |
 | `AGENTS.md` *停止点* | amend の後の既存の PR への push ほか、停止点の全部 | 所有者のまま |
@@ -219,7 +219,7 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 - **hotfix の間は、新しい branch と新しい PR の base は所有者のままである。** 上の行に何と書いてあっても変わらない。
   統括は答えを担当の「分岐元」として渡し、worker はその base を、branch・PR・取り込みに使う。
   呼び出すスキルが自分で解決する base には従わない（`/resolve-merge` には `--base` で渡す）。
-- **常設の答えは、所有者がそう答えたクラスタの中でだけ効く。** 常設の答えの行のうち、最初の指示の4行目に
+- **常設の答えは、所有者がそう答えたクラスタの中でだけ効く。** 常設の答えの行のうち、最初の指示の4行目にも5行目にも
   載っていないものは、統括へ出す。
 - **クラスタに属さない単独の窓は、元のスキルの手順どおりに訊く。** 常設の答えも
   クラスタの既定も、単独の窓へ持ち出さない。

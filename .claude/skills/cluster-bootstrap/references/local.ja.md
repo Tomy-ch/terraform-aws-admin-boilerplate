@@ -49,8 +49,9 @@
 - **make の target は `make ai-<target>` で呼び**（`AGENTS.md` *使うコマンド*）、`RUNNER_MODE=host` を付ける。ai- は成功のとき
   何も出さないので、所見・件数・最後の判定の行・出力されたコマンドは `tmp/ai-logs/<target>.txt` から読む。出力そのものが
   値になる target（`make base-branch` など）は素で呼ぶ。
-- 手元の検査は host で走らせる。docker 経由のものは CI に任せる。
+- `/cluster-worker` §6 が手元に残す検査は、host で走らせる。docker 経由のものは CI に任せる。
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
+- commit で hook を走らせる。merge commit も含めて、どの commit にも `--no-verify` を付けない。
 - push の hook は、push のたびに手元で走らせる。CI に任せない。push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
   違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
 - 取り消された sibling の run の規則が当たるのは、CI Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
@@ -77,6 +78,8 @@
 
 ## レビュー
 
+- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。応答の commit は、再レビューまで済ませて
+  1回の push にまとめる。push のたびに CI がもう1回走るからである。
 - Codex の手順は `.claude/skills/impl-review/references/codex-reviewer.md` と
   `.claude/skills/impl-review/references/codex-run.md` にある。モデルの推奨は後者の §2 にある。
 - 変更を `高` にする境界は、アカウントとユースケースである。
@@ -181,7 +184,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 | ファイル | 中身 |
 | --- | --- |
 | `.claude/skills/cluster-lead/references/local-promotion.md` | 昇格、タグと線（統括） |
-| `.claude/skills/cluster-worker/references/local-checks.md` | 手元の検査の選び方、head を返す前の軽い検査、道具・lint・テストの落とし穴 |
+| `.claude/skills/cluster-worker/references/local-checks.md` | 手元に残る検査、head を返す前に見るもの、道具・lint・テストの落とし穴 |
 | `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR の字面、issue の文案、公開の文面、リリースノート |
 | `.claude/skills/cluster-worker/references/local-aws-terraform.md` | Terraform・IAM・Policy Test・AWS の読み取りの落とし穴 |
 | `.claude/skills/cluster-worker/references/local-promotion-compat.md` | 昇格の受付・egress・CI の入口の登録簿に触れる変更 |
