@@ -56,7 +56,7 @@
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
 - commit で hook を走らせる（`RUNNER_MODE=host git commit`）。merge commit も含めて、どの commit にも `--no-verify` を付けない。
 - push の hook は、push のたびに手元で走らせる。CI に任せない。push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
-  違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
+  違えると pre-push の走査が docker で走る。pre-push のログに docker が出たら host になっていない。
 - 取り消された sibling の run の規則が当たるのは、CI Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
   （ADR-0603 決定17）。
 - 補助のスクリプトは `/usr/bin/python3 -I` で走らせる（`.claude/skills/cluster-worker/references/local-checks.md` §8）。

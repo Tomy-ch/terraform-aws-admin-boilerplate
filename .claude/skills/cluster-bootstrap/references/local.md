@@ -56,7 +56,7 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
 - Commits run the hooks: `RUNNER_MODE=host git commit`. Do not put `--no-verify` on any commit, merge commits included.
 - The push hooks run locally on every push; they are not left to CI. Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
-  misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
+  misspell it, the pre-push scans run in docker. If docker appears in the pre-push log, you are not on host.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
   (ADR-0603 decision 17).
 - Run helper scripts with `/usr/bin/python3 -I` (`.claude/skills/cluster-worker/references/local-checks.md` §8).
