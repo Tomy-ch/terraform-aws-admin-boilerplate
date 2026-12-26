@@ -15,18 +15,24 @@
 //   - hook の段の鍵が commands と parallel だけであること。段の files・skip・exclude_tags は全項目に効く。
 //   - 設定の最上位の鍵が hookNames だけであること。extends・remotes は、ここで読まない設定を足す。pre-commit は、置く検査を
 //     push の後では遅いものに限る決定に反する。
+//   - lefthook が読むほかの設定（lefthook.yml・lefthook-local.yml・.config/ の下など）が無いこと。在れば、この設定の代わりに
+//     使われるか、この設定へ重ねられる。
 //
 // 違反は終了コード 1、設定を読めないか解釈できなければ 2 です。
 package main
 
 import (
+	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -66,6 +72,9 @@ var entries = map[string]bool{
 	"actions-mise-pin-lint":   false,
 }
 
+// configName は、lefthook が設定として読むファイルの名前です。拡張子は問いません（読む拡張子は lefthook の版で増えうる）。
+var configName = regexp.MustCompile(`^\.?lefthook(-local)?\.`)
+
 var (
 	errUsage      = xerrors.New("引数が正しくありません")
 	errUnreadable = xerrors.New("hook の設定を読み取れません")
@@ -89,24 +98,28 @@ func exitCode(err error) int {
 }
 
 func run(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("push-hook-lint", flag.ContinueOnError)
-	fs.SetOutput(out)
-	config := fs.String("config", defaultConfig, "検査する lefthook の設定のパス")
-	if err := fs.Parse(args); err != nil {
+	fset := flag.NewFlagSet("push-hook-lint", flag.ContinueOnError)
+	fset.SetOutput(out)
+	config := fset.String("config", defaultConfig, "検査する lefthook の設定のパス")
+	if err := fset.Parse(args); err != nil {
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
-	if fs.NArg() > 0 {
+	if fset.NArg() > 0 {
 		return xerrors.Wrap(errUsage, "位置引数を取りません")
+	}
+	others, err := otherConfigs(*config)
+	if err != nil {
+		return err
 	}
 	data, err := os.ReadFile(filepath.Clean(*config))
 	if err != nil {
 		return xerrors.Wrapf(errUnreadable, "%v", err)
 	}
-	var cfg map[string]any
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	cfg, err := decode(data)
+	if err != nil {
 		return xerrors.Wrapf(errUnreadable, "%s: %v", *config, err)
 	}
-	if findings := judge(cfg); len(findings) > 0 {
+	if findings := slices.Concat(others, judge(cfg)); len(findings) > 0 {
 		for _, f := range findings {
 			fmt.Fprintf(out, "%s: %s\n", *config, f)
 		}
@@ -116,6 +129,43 @@ func run(args []string, out io.Writer) error {
 	fmt.Fprintf(out, "✅ push-hook-lint: %s の %d 件は、push の差分によらず毎回起動します\n", pushHook, len(entries))
 
 	return nil
+}
+
+// decode は、設定を1つの YAML の文書として読みます。空の設定は nil です。lefthook は最初の文書だけを読むので、2つ目以降が在れば
+// 落とします。
+func decode(data []byte) (map[string]any, error) {
+	d := yaml.NewDecoder(bytes.NewReader(data))
+	var cfg map[string]any
+	if err := d.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, xerrors.Newf("YAML の文書が1つではありません: %v", err)
+	}
+
+	return cfg, nil
+}
+
+// otherConfigs は、config と同じディレクトリとその .config に在る、lefthook が読むほかの設定を違反として返します。
+func otherConfigs(config string) ([]string, error) {
+	dir := filepath.Dir(config)
+	var out []string
+	for _, d := range []string{dir, filepath.Join(dir, ".config")} {
+		es, err := os.ReadDir(d)
+		if errors.Is(err, fs.ErrNotExist) && d != dir {
+			continue
+		}
+		if err != nil {
+			return nil, xerrors.Wrapf(errUnreadable, "%v", err)
+		}
+		for _, e := range es {
+			if p := filepath.Join(d, e.Name()); configName.MatchString(e.Name()) && p != filepath.Clean(config) {
+				out = append(out, p+" が在ります。lefthook が読むので、ここで見た設定のとおりに起動するとは限りません")
+			}
+		}
+	}
+
+	return out, nil
 }
 
 // judge は、設定 cfg の違反を、項目の名前の順に返します。
@@ -151,7 +201,6 @@ func judge(cfg map[string]any) []string {
 	return out
 }
 
-// judgeCommand は、pre-push の項目 name の中身 body の違反を返します。
 func judgeCommand(name string, body any) []string {
 	stdin, known := entries[name]
 	if !known {

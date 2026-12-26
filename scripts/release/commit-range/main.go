@@ -6,8 +6,8 @@
 // check は、commit message の検査（make commitlint-range）の前段で、範囲が merge でない commit を1件以上持つことを確かめ、
 // その件数を出します。commitlint の起動は make が持ちます（ADR-0702 決定24）。**commitlint は範囲が0件でも違反なしで通り、
 // merge commit の message は既定で無視する**ので、merge でない commit が0件の範囲は「積んだ commit が無い」のか「ref が
-// 解決できない」のかに関わらず落とします。-allow-empty は push の前の検査（make commitlint-push）だけが渡します。tag や ref の削除の
-// push では範囲が0件になるためで、呼び出し側は、この0件だけを終了コード 3 で見分けて commitlint を起動しません（commitlint は、両端が
+// 解決できない」のかに関わらず落とします。-allow-empty は push の前の検査（make commitlint-push）だけが渡します。tag や ref の削除だけの
+// push では範囲が0件のことがあるためで、呼び出し側は、この0件だけを終了コード 3 で見分けて commitlint を起動しません（commitlint は、両端が
 // 同じ commit の範囲を誤りにします）。両端が commit へ解決できない範囲は、渡しても落とします。
 //
 // blobs は、範囲の commit が足した blob に、実行形式（ELF・Mach-O・PE）が無いことを検査します。**途中の commit で入れて後の

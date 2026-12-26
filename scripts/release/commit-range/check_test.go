@@ -135,6 +135,18 @@ func Test_runCheck(t *testing.T) {
 		require.ErrorIs(t, runCheck([]string{"-from", base, "-to", head}, new(bytes.Buffer), f.Tool(), environ, r.dir), errNoCommits)
 	})
 
+	t.Run("-allow-empty でも、数える git が落ちれば errGit で、0件に化けさせない", func(t *testing.T) {
+		t.Parallel()
+		f := tooltest.New(t)
+		f.Set(stepResolve, "out", base+" commit\n")
+		f.Set(stepCount, "rc", "128")
+		var out bytes.Buffer
+		err := runCheck([]string{"-allow-empty", "-from", base, "-to", head}, &out, f.Tool(), environ, r.dir)
+		require.ErrorIs(t, err, errGit)
+		require.NotErrorIs(t, err, errEmptyRange)
+		assert.Empty(t, out.String())
+	})
+
 	t.Run("起点が空なら git を起動せずに errNoBase", func(t *testing.T) {
 		t.Parallel()
 		f := tooltest.New(t)

@@ -17,7 +17,6 @@ import (
 // pushLineFields は、git が pre-push の stdin へ渡す1行の欄の数です（`<local ref> <local oid> <remote ref> <remote oid>`）。
 const pushLineFields = 4
 
-// pushRef は、push する ref の1件です。
 type pushRef struct{ name, oid string }
 
 // runPushRefs は、git が pre-push の stdin へ渡した ref のそれぞれについて、送る commit がどれも走査の範囲に入るか、origin へ
@@ -49,20 +48,25 @@ func runPushRefs(args []string, log io.Writer, r runner) error {
 	if len(unscanned) > 0 {
 		return xerrors.Wrapf(errUnscanned, "%s。その branch へ switch してから push してください", strings.Join(unscanned, ", "))
 	}
+	if len(refs) == 0 {
+		fmt.Fprintf(log, "✅ push-refs: 確かめる commit はありません（push する ref 0 件、削除 %d 件）\n", deleted)
+
+		return nil
+	}
 	fmt.Fprintf(log, "✅ push-refs: push する ref %d 件（ほかに削除 %d 件）の commit は、どれも走査の範囲か公開済みです\n", len(refs), deleted)
 
 	return nil
 }
 
 // readPushRefs は、pre-push の stdin を読み、送る ref と、削除する ref の数を返します。local ref は `HEAD@{1 day ago}` のように
-// 空白を含みうるので、欄は行の末尾から数えます。欄が足りないか、oid が object 名でなければ errInput です。
+// 空白を含みうるので、欄は行の末尾から数えます。区切りは空白1つだけです（ref の名前は全角の空白を含みうる）。欄が足りないか、oid が object 名でなければ errInput です。
 func readPushRefs(in io.Reader) (refs []pushRef, deleted int, err error) {
 	if in == nil {
 		return nil, 0, nil
 	}
 	s := bufio.NewScanner(in)
 	for s.Scan() {
-		f := strings.Fields(s.Text())
+		f := strings.Split(s.Text(), " ")
 		if len(f) < pushLineFields {
 			return nil, 0, xerrors.Wrapf(errInput, "pre-push の stdin の行 %q の欄が %d 個より少ないです", s.Text(), pushLineFields)
 		}

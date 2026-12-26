@@ -24,7 +24,6 @@ type commitRange struct {
 // stdin は、起点から届かず終点から届く commit を、git rev-list --stdin の形で表します。
 func (r commitRange) stdin() string { return "^" + r.fromSHA + "\n" + r.toSHA + "\n" }
 
-// noCommits は、範囲の commit が0件であることを、渡された rev を添えて返します。
 func (r commitRange) noCommits() error {
 	return xerrors.Wrapf(errNoCommits, "base=%s head=%s", r.from, r.to)
 }

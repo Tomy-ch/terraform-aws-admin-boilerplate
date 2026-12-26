@@ -34,7 +34,7 @@ func covering() string {
 
 func write(t *testing.T, body string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "lefthook.yaml")
+	p := filepath.Join(t.TempDir(), ".lefthook.yaml")
 	require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 
 	return p
@@ -62,6 +62,8 @@ func Test_run(t *testing.T) {
 		"項目の中身が無い":             {scan, "    secret-scan:\n", "secret-scan の中身がありません"},
 		"一覧に無い項目":              {scan, scan + "    typos:\n      run: make typos\n", "typos は、push の前に要る検査の一覧にありません"},
 		"ref を読む項目に stdin が無い": {"      use_stdin: true\n", "", "push-refs の use_stdin が"},
+		"stdin を渡さない":          {"use_stdin: true", "use_stdin: false", "push-refs の use_stdin が"},
+		"stdin の旗が文字列":         {"use_stdin: true", `use_stdin: "true"`, "push-refs の use_stdin が"},
 		"段の skip":              {"  parallel: true\n", "  parallel: true\n  skip: true\n", "pre-push の skip は"},
 		"段の files":             {"  parallel: true\n", "  files: echo\n", "pre-push の files は"},
 		"pre-commit を置く":       {commitMsg, commitMsg + "pre-commit:\n  commands: {}\n", "最上位の pre-commit は"},
@@ -96,7 +98,7 @@ func Test_run(t *testing.T) {
 
 	t.Run("設定が無い・解釈できない・鍵が重なるなら errUnreadable", func(t *testing.T) {
 		t.Parallel()
-		for _, p := range []string{filepath.Join(t.TempDir(), "absent.yaml"), write(t, "pre-push: ["), write(t, "- a\n"), write(t, covering()+"pre-push:\n")} {
+		for _, p := range []string{filepath.Join(t.TempDir(), "absent.yaml"), write(t, "pre-push: ["), write(t, "- a\n"), write(t, covering()+"pre-push:\n"), write(t, covering()+"---\npre-push:\n"), write(t, covering()+"---\n[")} {
 			require.ErrorIs(t, run([]string{"-config", p}, &bytes.Buffer{}), errUnreadable)
 		}
 	})
@@ -105,6 +107,69 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, run([]string{"-no-such-flag"}, &bytes.Buffer{}), errUsage)
 		require.ErrorIs(t, run([]string{"x"}, &bytes.Buffer{}), errUsage)
+	})
+}
+
+func Test_entries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("push の前に要る検査を、1つも落とさず足さない（ADR-0501 決定26）", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{
+			"actions-mise-pin-lint", "commitlint-push", "contents-write-lint", "egress-check", "oidc-job-lint", "pin-actions-check", "pr-comment-secret-lint",
+			"push-refs", "runner-token-lint", "secret-scan", "secret-suppression-lint", "tf-job-lint", "trufflehog-scan",
+		}, slices.Sorted(maps.Keys(entries)))
+	})
+}
+
+func Test_decode(t *testing.T) {
+	t.Parallel()
+
+	t.Run("空の設定は nil で、誤りにしない", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := decode(nil)
+		require.NoError(t, err)
+		assert.Nil(t, cfg)
+	})
+
+	t.Run("2つ目の文書が在れば、正しくても落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := decode([]byte("a: 1\n---\nb: 1\n"))
+		require.ErrorContains(t, err, "文書が1つではありません")
+	})
+}
+
+func Test_otherConfigs(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"lefthook.yml", "lefthook.yaml", ".lefthook.yml", "lefthook-local.yml", ".lefthook-local.toml", ".config/lefthook.json"} {
+		t.Run(name+" が在れば、名指して errFindings", func(t *testing.T) {
+			t.Parallel()
+			p := write(t, covering())
+			other := filepath.Join(filepath.Dir(p), name)
+			require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o700))
+			require.NoError(t, os.WriteFile(other, nil, 0o600))
+			got, err := otherConfigs(p)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0], other+" が在ります")
+			require.ErrorIs(t, run([]string{"-config", p}, &bytes.Buffer{}), errFindings)
+		})
+	}
+
+	t.Run("名前の似たファイルは数えない", func(t *testing.T) {
+		t.Parallel()
+		p := write(t, covering())
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(p), "lefthook-notes.md"), nil, 0o600))
+		got, err := otherConfigs(p)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("ディレクトリを読めなければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := otherConfigs(filepath.Join(t.TempDir(), "absent", ".lefthook.yaml"))
+		require.ErrorIs(t, err, errUnreadable)
 	})
 }
 
@@ -125,7 +190,10 @@ func Test_judgeCommand(t *testing.T) {
 
 	t.Run("足りない鍵と余る鍵を、どちらも挙げる", func(t *testing.T) {
 		t.Parallel()
-		assert.Len(t, judgeCommand("egress-check", map[string]any{"run": "make egress-check # {files}", "tags": "x"}), 2)
+		got := judgeCommand("egress-check", map[string]any{"run": "make egress-check # {files}", "tags": "x"})
+		require.Len(t, got, 2)
+		assert.Contains(t, got[0], "egress-check の files が")
+		assert.Contains(t, got[1], "egress-check の tags は")
 	})
 }
 

@@ -42,7 +42,7 @@ commitlint-range:
 	$(call RUN_SCRIPT,release/commit-range,"$$@") commit-range check -from "$$RANGE_FROM" -to "$$RANGE_TO" && \
 	$(NODE_TOOL) commitlint --from "$$RANGE_FROM" --to "$$RANGE_TO"
 
-## tag や ref の削除の push では範囲が0件になるので、commit-range がそう判定した終了コード（3）のときだけ、commitlint を起動せずに通す。
+## tag や ref の削除だけの push では範囲が0件のことがあるので、commit-range がそう判定した終了コード（3）のときだけ、commitlint を起動せずに通す。
 .PHONY: commitlint-push ## push する範囲の commit message を検査（lefthook の pre-push が呼ぶ。commit が0件の範囲は通す）
 commitlint-push:
 	@$(RANGE_FROM_RESOLVE) || exit; rc=0; \

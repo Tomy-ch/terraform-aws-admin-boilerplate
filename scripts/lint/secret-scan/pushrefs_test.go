@@ -6,12 +6,15 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/gitenv"
 )
 
 var zeroOID = strings.Repeat("0", 40)
@@ -38,7 +41,12 @@ func pushRunner(f *fixture, in string) runner {
 }
 
 func pushLine(name, oid string) string {
-	return name + " " + oid + " refs/heads/x " + zeroOID + "\n"
+	return updateLine(name, oid, zeroOID)
+}
+
+// updateLine は、remote の ref を remoteOID から oid へ動かす push の1行です。
+func updateLine(name, oid, remoteOID string) string {
+	return name + " " + oid + " refs/heads/x " + remoteOID + "\n"
 }
 
 func Test_runPushRefs(t *testing.T) {
@@ -55,8 +63,9 @@ func Test_runPushRefs(t *testing.T) {
 		"HEAD":              {pushLine("refs/heads/here", here), "ref 1 件（ほかに削除 0 件）"},
 		"HEAD の祖先":          {pushLine("refs/heads/old", base), "ref 1 件"},
 		"HEAD を指す注釈つきの tag": {pushLine("refs/tags/tag-here", f.git("rev-parse", "tag-here")), "ref 1 件"},
-		"ref の削除":           {pushLine("(delete)", zeroOID), "ref 0 件（ほかに削除 1 件）"},
-		"空の stdin":          {"", "ref 0 件（ほかに削除 0 件）"},
+		"在る ref の更新":        {updateLine("refs/heads/here", here, base), "ref 1 件"},
+		"ref の削除":           {updateLine("(delete)", zeroOID, base), "確かめる commit はありません（push する ref 0 件、削除 1 件）"},
+		"空の stdin":          {"", "確かめる commit はありません（push する ref 0 件、削除 0 件）"},
 	} {
 		t.Run(name+"の push は通し、件数を出す", func(t *testing.T) {
 			t.Parallel()
@@ -66,22 +75,44 @@ func Test_runPushRefs(t *testing.T) {
 		})
 	}
 
-	for name, in := range map[string]string{
-		"別の branch": pushLine("refs/heads/other", other),
-		"別の branch を指す注釈つきの tag":  pushLine("refs/tags/tag-other", f.git("rev-parse", "tag-other")),
-		"複数の ref の1つだけが別の branch": pushLine("refs/heads/here", here) + pushLine("refs/heads/other", other) + pushLine("(delete)", zeroOID),
+	const heads, tags = "refs/heads/other（1 commit）", "refs/tags/tag-other（1 commit）"
+	otherTag := f.git("rev-parse", "tag-other")
+	for name, c := range map[string]struct{ in, want string }{
+		"別の branch": {pushLine("refs/heads/other", other), heads},
+		"別の branch による在る ref の更新": {updateLine("refs/heads/other", other, base), heads},
+		"別の branch を指す注釈つきの tag":  {pushLine("refs/tags/tag-other", otherTag), tags},
+		"複数の ref の最後だけが別の branch": {pushLine("refs/heads/here", here) + pushLine("refs/heads/other", other) + pushLine("(delete)", zeroOID), heads},
+		"複数の ref の先頭だけが別の branch": {pushLine("refs/heads/other", other) + pushLine("refs/heads/here", here), heads},
+		"複数の ref のどれもが別の branch":  {pushLine("refs/heads/other", other) + pushLine("refs/tags/tag-other", otherTag), heads + ", " + tags},
 	} {
 		t.Run(name+"なら、その ref を名指して errUnscanned（別の remote の追跡 ref は公開済みに数えない）", func(t *testing.T) {
 			t.Parallel()
 			var log bytes.Buffer
-			err := runPushRefs(nil, &log, pushRunner(f, in))
+			err := runPushRefs(nil, &log, pushRunner(f, c.in))
 			require.ErrorIs(t, err, errUnscanned)
-			assert.Contains(t, err.Error(), "other（1 commit）")
+			assert.Contains(t, err.Error(), c.want+"。")
 			assert.NotContains(t, err.Error(), "here")
 			assert.Empty(t, log.String())
 			assert.Equal(t, 1, exitCode(err))
 		})
 	}
+
+	t.Run("HEAD の祖先は、公開済みでなくても通す", func(t *testing.T) {
+		t.Parallel()
+		p, _, ancestor, _ := pushFixture(t)
+		p.write("next", "n\n")
+		p.commit("next")
+		require.NoError(t, runPushRefs(nil, &bytes.Buffer{}, pushRunner(p, pushLine("refs/heads/old", ancestor))))
+	})
+
+	t.Run("正しい行の後で入力が途切れれば errInput で、件数を出さない", func(t *testing.T) {
+		t.Parallel()
+		r := pushRunner(f, "")
+		r.stdin = io.MultiReader(strings.NewReader(pushLine("refs/heads/here", here)), iotest.ErrReader(errors.New("boom")))
+		var log bytes.Buffer
+		require.ErrorIs(t, runPushRefs(nil, &log, r), errInput)
+		assert.Empty(t, log.String())
+	})
 
 	t.Run("origin へ公開済みの別の branch は通す", func(t *testing.T) {
 		t.Parallel()
@@ -98,6 +129,20 @@ func Test_runPushRefs(t *testing.T) {
 			assert.Equal(t, 2, exitCode(err))
 		})
 	}
+
+	t.Run("git の env を作れなければ（壊れた .gitconfig）gitenv.ErrNames で、ref を照会しない", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[broken\n"), 0o600))
+		r := pushRunner(f, pushLine("refs/heads/other", other))
+		r.environ = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + home}
+		r.git = func(string, []string, string, string) *exec.Cmd {
+			t.Error("git を起動した")
+
+			return exec.CommandContext(t.Context(), "false")
+		}
+		require.ErrorIs(t, runPushRefs(nil, &bytes.Buffer{}, r), gitenv.ErrNames)
+	})
 
 	t.Run("引数は errUsage", func(t *testing.T) {
 		t.Parallel()
@@ -128,6 +173,13 @@ func Test_readPushRefs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []pushRef{{name: "HEAD@{1 day ago}", oid: sha}}, refs)
 		assert.Zero(t, deleted)
+	})
+
+	t.Run("全角の空白を含む remote ref を、欄の区切りにしない", func(t *testing.T) {
+		t.Parallel()
+		refs, _, err := readPushRefs(strings.NewReader("refs/heads/x " + sha + " refs/heads/a\u3000b " + zeroOID + "\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []pushRef{{name: "refs/heads/x", oid: sha}}, refs)
 	})
 
 	t.Run("nil の stdin は0件", func(t *testing.T) {
@@ -168,6 +220,22 @@ func Test_unscannedCommits(t *testing.T) {
 		t.Parallel()
 		r := pushRunner(f, "")
 		r.git = garbledGit(stepUnscanned, f.dir)
+		_, err := unscannedCommits(r, os.Environ(), pushRef{name: "x", oid: other})
+		require.ErrorIs(t, err, errTool)
+	})
+
+	t.Run("負の数は errTool（0件以下として通さない）", func(t *testing.T) {
+		t.Parallel()
+		r := pushRunner(f, "")
+		r.git = func(dir string, env []string, step, rev string) *exec.Cmd {
+			if step != stepUnscanned {
+				return command(dir, env, step, rev)
+			}
+			c := exec.CommandContext(t.Context(), "echo", "-1")
+			c.Dir, c.Env = dir, env
+
+			return c
+		}
 		_, err := unscannedCommits(r, os.Environ(), pushRef{name: "x", oid: other})
 		require.ErrorIs(t, err, errTool)
 	})
