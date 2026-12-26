@@ -197,10 +197,10 @@ func Test_checkRuleset(t *testing.T) {
 		{"enforcement が active でなければ拒む", `"enforcement": "active"`, `"enforcement": "disabled"`, "enforcement", false},
 		{"exclude に値があれば拒む", `"exclude": []`, `"exclude": ["refs/heads/production"]`, "exclude", false},
 		{"同じ type のルールが2件あれば拒む", `{"type": "deletion"},`, `{"type": "deletion"}, {"type": "deletion"},`, "deletion が2件以上", false},
-		{"required status check の context が0件なら拒む", `[{"context": "gate", "integration_id": 15368}]`, `[]`, "context が1件も", true},
-		{"required status check の parameters が無ければ拒む", `{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate", "integration_id": 15368}]}}`, `{"type": "required_status_checks"}`, "context が1件も", true},
-		{"required status check の報告元が無ければ拒む", `{"context": "gate", "integration_id": 15368}`, `{"context": "gate"}`, "gate の integration_id", true},
-		{"required status check の報告元が GitHub Actions でなければ拒む", `"integration_id": 15368`, `"integration_id": 1`, "gate の integration_id", true},
+		{"required status check の context が0件なら拒む", `[{"context": "ci-gate", "integration_id": 15368}]`, `[]`, "context が1件も", true},
+		{"required status check の parameters が無ければ拒む", `{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate", "integration_id": 15368}]}}`, `{"type": "required_status_checks"}`, "context が1件も", true},
+		{"required status check の報告元が無ければ拒む", `{"context": "ci-gate", "integration_id": 15368}`, `{"context": "ci-gate"}`, "ci-gate の integration_id", true},
+		{"required status check の報告元が GitHub Actions でなければ拒む", `"integration_id": 15368`, `"integration_id": 1`, "ci-gate の integration_id", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -231,8 +231,8 @@ func Test_checkRuleset(t *testing.T) {
 		{"common に non_fast_forward が無ければ拒む", strings.Replace(commonFixture, `{"type": "non_fast_forward"},`, ``, 1), commonSpec, "ルール non_fast_forward がありません"},
 		{"common の bypass の列挙は拒む", strings.Replace(commonFixture, `"bypass_actors": []`, `"bypass_actors": [{"actor_id": 5}]`, 1), commonSpec, "bypass_actors"},
 		{"lines に required_status_checks が無ければ拒む", strings.Replace(syncedLines, `"type": "required_status_checks"`, `"type": "other"`, 1), linesSpec, "ルール required_status_checks がありません"},
-		{"lines の context が0件なら拒む", strings.Replace(syncedLines, `[{"context": "gate", "integration_id": 15368}]`, `[]`, 1), linesSpec, "context が1件も"},
-		{"lines の報告元が GitHub Actions でなければ拒む", strings.Replace(syncedLines, `"integration_id": 15368`, `"integration_id": 1`, 1), linesSpec, "gate の integration_id"},
+		{"lines の context が0件なら拒む", strings.Replace(syncedLines, `[{"context": "ci-gate", "integration_id": 15368}]`, `[]`, 1), linesSpec, "context が1件も"},
+		{"lines の報告元が GitHub Actions でなければ拒む", strings.Replace(syncedLines, `"integration_id": 15368`, `"integration_id": 1`, 1), linesSpec, "ci-gate の integration_id"},
 		{"lines の enforcement が active でなければ拒む", strings.Replace(syncedLines, `"enforcement": "active"`, `"enforcement": "evaluate"`, 1), linesSpec, "enforcement"},
 		{"lines の exclude に値があれば拒む", strings.Replace(syncedLines, `"exclude": []`, `"exclude": ["refs/heads/x"]`, 1), linesSpec, "exclude"},
 		{"lines の target が branch でなければ拒む", strings.Replace(syncedLines, `"target": "branch"`, `"target": "tag"`, 1), linesSpec, "target"},

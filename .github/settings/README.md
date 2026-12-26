@@ -15,7 +15,7 @@ The protection settings —— `rulesets/`, `environments.json`, `private-vulner
 | Create a deploy branch | `setup-deploy-branch-create DEPLOY_ENV=<env>` | A GitHub branch (creates the env's deploy branch from the head of the default branch; fails if it exists) | A person holding administrator credentials (once, in step 4 of [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md)) |
 | Confirm a deploy branch | `deploy-branch-exists DEPLOY_ENV=<env>` | Nothing (GET only; fails if the env's deploy branch does not exist) | A person, locally (before the apply in step 4 of [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md)) |
 
-- An administrator applies a Pull Request that changes the declaration after it is merged. CI does not write protection settings (ADR-0603 decision 30). `make setup-repo` also calls the apply.
+- An administrator applies a Pull Request that changes the declaration after it is merged. The exception is renaming a required context of the lines ("Renaming a required context of the lines"). CI does not write protection settings (ADR-0603 decision 30). `make setup-repo` also calls the apply.
 - A person runs the reconciliation locally. A person guards the protection settings with administrator credentials, and a scheduled CI run does not watch them a second time. Run `make repo-settings-drift` after an apply and whenever you suspect a setting changed in the admin UI; it fails on drift. The fix is a Pull Request that moves the declaration to the actual state, or re-applying the declaration (ADR-0601 decision 13).
 - Rulesets are matched to the actual state by name. For each declared ruleset, `make setup-branch-protection-apply` builds and sends a POST if it does not exist and a PUT if it drifted. It does not delete a ruleset whose name is not in the declaration; it only prints the name. `make repo-settings-drift` reports it as drift, and a person deletes it or adds it to the declaration. If two rulesets with the same name exist in the actual state, both reconciliation and apply fail (apply sends nothing).
 - Delete an undeclared ruleset with `make setup-ruleset-delete-undeclared RULESET=<name>`. Use the name of the undeclared ruleset that `make repo-settings-drift` printed. The entry point deletes nothing and fails for a name in the declaration, and when zero or two or more rulesets match the name. Run it with administrator credentials, and after the deletion confirm with `make repo-settings-drift` that the name is no longer reported.
@@ -87,7 +87,7 @@ The declarations of branch rulesets. Place one file per role, layered over the w
 | File | Author | Target (include) | Rules it has |
 | --- | --- | --- | --- |
 | `common.json` | A person. `make repo-settings-apply` generates only the include region | The full protected set | `deletion`, `non_fast_forward`, `pull_request`, `code_quality` |
-| `lines.json` | A person. Only the include region is generated | The deploy branches without `env`, and each line (ADR-0603 decision 36) | `required_status_checks` (`gate`) |
+| `lines.json` | A person. Only the include region is generated | The deploy branches without `env`, and each line (ADR-0603 decision 36) | `required_status_checks` (`ci-gate`) |
 | `deploy-<branch>.json` | The whole file is generated from `branches.json` and `checks.json` | One deploy branch | `required_status_checks` (in order: `deploy-source-check-<env>`, the `contexts` of the checks in `checks.json` that have that env as `plan_env`, `line-gate`) |
 
 Editing the generated regions or `deploy-<branch>.json` by hand makes `repo-settings-check` fail. Other values are written by hand. `repo-settings-check` also fails on the following.
@@ -121,6 +121,25 @@ In a repository with nobody able to approve, a person lowers only the actual req
 1. In GitHub, under "Settings" → "Rules" → "Rulesets", open each ruleset that has the `pull_request` rule (the ones in `rulesets/` that have `pull_request`, including newly added rulesets), set "Required approvals" under "Require a pull request before merging" to 0, and save
 2. Run `make repo-settings-drift` and confirm that all drift sits under `ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ` (drift under the exception of ADR-0603 decision 7, the required approval count). The reconciliation counts this exception as drift too and ends in failure, so judge by zero drift outside the exception, not by the exit code
 
+### Renaming a required context of the lines
+
+A Pull Request that renames the job behind the required context of `lines.json` reports only the new name, while the actual ruleset still requires the old one, so it cannot be merged first and applied afterwards. A person applies the declaration just before the merge.
+
+1. Get the Pull Request to where the new context and every other check succeed, and stop other merges into the lines
+2. In the tree of that Pull Request, replace only `lines` with administrator credentials. Do not use `make setup-branch-protection-apply` when the actual required approval count is lowered: it also restores that count ("Lowering only the actual required approval count")
+
+   ```sh
+   RULESET_ID=$(gh api 'repos/{owner}/{repo}/rulesets?includes_parents=false&per_page=100' \
+     --jq '[.[] | select(.name == "lines") | .id] | if length == 1 then .[0] else error("lines is not exactly one") end') &&
+     gh api -X PUT "repos/{owner}/{repo}/rulesets/$RULESET_ID" --input .github/settings/rulesets/lines.json
+   ```
+
+3. Merge the Pull Request immediately, and run `make repo-settings-drift` in the merged tree
+4. Bring the rename into every other line that still takes Pull Requests, with one Pull Request per line. The ruleset covers all lines at once, and a line without the rename keeps reporting the old name, so nothing else can be merged into it. A new line is cut from the release_base deploy branch, so promote the rename before cutting one
+5. Merge the line into each open Pull Request that targets it, and push. Promotion Pull Requests need nothing: their rulesets do not require this context. A rerun alone can keep using the workflow of the old merge result, which reports the old name
+
+One request replaces the whole list of required checks, so there is no moment without a required check. If the Pull Request cannot be merged after step 2, run step 2 again in the tree of the line to return to the old name.
+
 ### `code_quality` needs the underlying feature to report first
 
 GitHub's guidance is to confirm, **before** declaring a Code Quality threshold in a ruleset, that the Code Quality workflow runs and reports results to PRs. Declaring it without that confirmation can make this rule block the merge of every PR. Enabling the feature is a repository-level operation outside this directory, so do not assume it is harmless when the feature is disabled; confirm before applying.
@@ -135,7 +154,7 @@ that of a deploy branch.
 
 | ruleset | Required context | Exception |
 | --- | --- | --- |
-| `lines` | `gate`. The gate calls the checks in `checks.json` and judges ("Pull Request gate" in [`.github/workflows/README.md`](../workflows/README.md)) | None |
+| `lines` | `ci-gate`. The gate calls the checks in `checks.json` and judges ("Pull Request gate" in [`.github/workflows/README.md`](../workflows/README.md)) | None |
 | `deploy-<branch>` | `deploy-source-check-<env>` (`<env>` is that deploy branch's `env`) | ADR-0603 decision 32. It depends on the default branch's name and reachability and on the current tree of the deploy branch, and can go red even when the change has no error. The check code and declaration used are those of the Pull Request's base commit. `deploy-source-check-<env>` is reported only on Pull Requests to that destination, so a result for another destination on the same head commit does not satisfy that destination's required check. The shared `deploy-source-check` that does not distinguish destinations is not made required ("Path to deploy branches" in [`.github/workflows/README.md`](../workflows/README.md)) |
 | `deploy-<branch>` | The plan verdicts per root of that env (`plan-<env>-identity`, `plan-<env>-workload`) | ADR-0603 decisions 12-14. They depend on AWS state and on obtaining credentials, and can go red even when the change has no error. On fork and Dependabot Pull Requests they fail at the refusal step, so those cannot be merged |
 | `deploy-<branch>` | `line-gate` | ADR-0603 decision 39. The result of running, on each push to a line, every check decided by the tree alone on that commit's tree; if it goes red for a reason outside the change, promotion stops |

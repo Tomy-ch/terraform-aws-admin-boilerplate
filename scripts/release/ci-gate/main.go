@@ -425,7 +425,7 @@ func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、この Pull Request が
 // 起動した run を問い合わせて判定する。
 func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, api runsAPI, getenv func(string) string, c clock, out io.Writer) error {
-	const title = "gate"
+	const title = "ci-gate"
 	p, err := planPR(o, g, d, b)
 	if err != nil {
 		return err
