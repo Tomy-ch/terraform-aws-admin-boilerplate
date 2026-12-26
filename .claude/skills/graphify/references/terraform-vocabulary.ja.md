@@ -2,7 +2,7 @@
 
 # Terraform の語彙
 
-`make graphify` が作るグラフ（`tmp/graphify/graphify-out/graph.json`）の、ノードの名前と辺の種類の読み方。
+`make graphify-update` が作るグラフ（`tmp/graphify/graphify-out/graph.json`）の、ノードの名前と辺の種類の読み方。
 抽出は tree-sitter の HCL の AST で行い、LLM を使わない。
 
 ## ノード

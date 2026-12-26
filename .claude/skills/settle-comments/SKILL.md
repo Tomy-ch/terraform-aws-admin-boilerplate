@@ -518,13 +518,12 @@ before/after, and ask briefly.
 Run this only when something was written. `報告のみ` has nothing to verify; `自動適用` needs it most,
 because no human read the edits one at a time.
 
-- `make ai-go-fmt` then `make ai-go-lint` — `revive` catches a doc comment that disappeared where the
-  convention requires one.
-- `make ai-md-lint` when a Markdown destination was written.
-- `make ai-adr-lint` when an ADR was added or revised — it checks the consistency of the index and the bodies,
-  and that every referenced `ADR-NNNN` exists.
-- If you touched comments in a workflow or `.makefiles/`, `make ai-actions-lint`. Deleting something that
-  looked like a comment but was really a directive fails there.
+- `make ai-go-fmt` when Go was touched.
+- *Commands to use* in `AGENTS.md` decides whether to run a check locally. The lints that catch this skill's mistakes run in CI, so
+  report them as 「CI で確かめる」, naming the ones that apply: `go-lint` (`revive` catches a doc comment that disappeared where
+  the convention requires one), `md-lint` when a Markdown destination was written, `adr-lint` when an ADR was added or revised
+  (the index against the bodies, and that every referenced `ADR-NNNN` exists), and `actions-lint` when comments in a workflow or
+  `.makefiles/` were touched (deleting something that looked like a comment but was really a directive fails there).
 - Re-read each edited comment once: does the residue still stand on its own for someone who does not
   follow the link? A residue that only makes sense after reading the ADR has been cut too far, and
   that failure is invisible to every linter.

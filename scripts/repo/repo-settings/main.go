@@ -7,8 +7,8 @@
 //	.github/settings/environments.json                    environment の名前と、どのブランチから使えるか
 //	.github/settings/private-vulnerability-reporting.json Private Vulnerability Reporting を有効にするか
 //
-// ruleset の宣言は役割ごとに .github/settings/rulesets/ に置きます（ADR-0603 決定35）。common.json と lines.json は
-// include の区間だけを branches.json から生成し、deploy-<branch>.json はファイル全体を branches.json と
+// ruleset の宣言は、保護対象の種類（線の役割とデプロイブランチ）ごとに .github/settings/rulesets/ に1つ置きます
+// （ADR-0603 決定35）。人が書くファイルで、対象（include）と required の context の一覧だけを branches.json と
 // .github/settings/checks.json から生成します。apply の environment を使う workflow は、
 // on.push.branches をその env のデプロイブランチへ生成します。ほかの workflow は、印 `# branch-set: <集合>` を持つ
 // 行を生成します。environment のパターンはファイルへ書き出さず、適用と突合のたびに展開します。
@@ -32,7 +32,8 @@
 //	enable-workflows  disabled_fork の workflow を有効にする
 //	create-deploy-branch  env のデプロイブランチを、デフォルトブランチの先頭から作る（在れば失敗する）
 //	deploy-branch-exists  env のデプロイブランチが在ることを GET で確かめる（無ければ失敗する）
-//	delete-ruleset  宣言に無い名前の ruleset を、名前に当たるものがちょうど1件のときだけ消す
+//	delete-ruleset  宣言に無い名前の ruleset を、名前に当たるものがちょうど1件で、宣言の ruleset がどれも宣言どおりに
+//	       実在するとき（承認者数の例外を除く）だけ消す
 package main
 
 import (

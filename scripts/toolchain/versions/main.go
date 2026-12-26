@@ -62,7 +62,7 @@ const (
 
 	// pypiPrefix は PyPI の道具のキーの接頭辞。写し側の名前は、キーからこれを外したもの。
 	pypiPrefix = "pypi:"
-	// graphifyTool は、ほかの PyPI の道具と違って宣言を要求する。.makefiles/python/tools.mk の make graphify が起動する。
+	// graphifyTool は、ほかの PyPI の道具と違って宣言を要求する。.makefiles/python/tools.mk の make graphify-update が起動する。
 	graphifyTool = pypiPrefix + "graphifyy"
 	// pyToolsReqs は、uv が lockfile を解決する元の要求。extras はここが持ち、版の行は mise.toml の写しである。
 	pyToolsReqs = "python/graphify.in"

@@ -59,7 +59,7 @@ Do NOT read git history, run diffs, or write any file until both values are conf
 
 - `<FROM_TAG>` exists on `origin` and is reachable from `HEAD`.
 - The working tree may be dirty, but only changes that are committed (i.e., between `<FROM_TAG>` and `HEAD`) will appear in the release notes. If `git status --porcelain` is non-empty, mention this to the user once before writing.
-- Do NOT work directly on a protected branch when committing the generated file (see *Git conventions* in AGENTS.md). The protected set is `conditions.ref_name.include` in `.github/settings/rulesets/common.json`, generated from `.github/settings/branches.json`. Use the current branch as-is for *reading* git state, but instruct the user to commit on an appropriate feature branch if they are currently on a protected branch.
+- Do NOT work directly on a protected branch when committing the generated file (see *Git conventions* in AGENTS.md). The protected set is `conditions.ref_name.include` of each ruleset under `.github/settings/rulesets/`, generated from `.github/settings/branches.json`. Use the current branch as-is for *reading* git state, but instruct the user to commit on an appropriate feature branch if they are currently on a protected branch.
 
 ## What you may change
 
@@ -239,21 +239,13 @@ Only proceed with `Write` after the user confirms.
 After writing, run:
 
 ```sh
-make ai-md-fix
-make ai-md-lint
+make ai-md-fix MD_GLOBS=.github/release/<NEW_VERSION>.md
+make ai-md-lint MD_GLOBS=.github/release/<NEW_VERSION>.md
 ```
 
-`make md-fix` runs `markdownlint-cli2 --fix` on the entire repository to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.). `make md-lint` then verifies that the result is clean against `.markdownlint-cli2.yaml`.
+`make md-fix` runs `markdownlint-cli2 --fix` to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.), and `make md-lint` checks the result against `.markdownlint-cli2.yaml`. Without `MD_GLOBS` both act on the entire repository, and `md-fix` can rewrite unrelated Markdown.
 
-If `make ai-md-lint` reports remaining errors:
-
-1. Read the lint output.
-2. Fix the violations manually (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs).
-3. Re-run `make ai-md-fix` then `make ai-md-lint` until clean.
-
-Do NOT report the skill as complete until `make ai-md-lint` exits cleanly.
-
-`make md-fix` operates on the entire repository, so it may modify Markdown files unrelated to this release note. List any such files when reporting completion so the user can review the broader change set.
+Run them once. Fix what remains by hand (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs). CI checks the whole repository, so do not loop here: report what you fixed after the run as 「CI で確かめる」 (*Commands to use* in `AGENTS.md` decides whether to run a check locally).
 
 ### 7. Final Verification
 
@@ -276,7 +268,7 @@ Confirm the following before reporting completion:
 - [ ] Issues closed as completed collected, and the excluded ones (scheduled reports and the like) stated at the start of the section
 - [ ] Preview confirmed by the user
 - [ ] `.github/release/<NEW_VERSION>.md` written
-- [ ] `make ai-md-lint` exits cleanly
+- [ ] `make ai-md-lint` ran once on it; what was fixed afterwards is reported as 「CI で確かめる」
 - [ ] User informed that no git operations were performed
 
 ## Notes

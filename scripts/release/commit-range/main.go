@@ -1,12 +1,14 @@
 // commit-range は、Pull Request がベースの上へ積んだ commit の範囲 -from..-to を検査します。
 //
-//	commit-range check -from <base> -to <head>
+//	commit-range check -from <base> -to <head> [-allow-empty]
 //	commit-range blobs -from <base> -to <head>
 //
 // check は、commit message の検査（make commitlint-range）の前段で、範囲が merge でない commit を1件以上持つことを確かめ、
 // その件数を出します。commitlint の起動は make が持ちます（ADR-0702 決定24）。**commitlint は範囲が0件でも違反なしで通り、
 // merge commit の message は既定で無視する**ので、merge でない commit が0件の範囲は「積んだ commit が無い」のか「ref が
-// 解決できない」のかに関わらず落とします。
+// 解決できない」のかに関わらず落とします。-allow-empty は push の前の検査（make commitlint-push）だけが渡します。tag や ref の削除だけの
+// push では範囲が0件のことがあるためで、呼び出し側は、この0件だけを終了コード 3 で見分けて commitlint を起動しません（commitlint は、両端が
+// 同じ commit の範囲を誤りにします）。両端が commit へ解決できない範囲は、渡しても落とします。
 //
 // blobs は、範囲の commit が足した blob に、実行形式（ELF・Mach-O・PE）が無いことを検査します。**途中の commit で入れて後の
 // commit で外したバイナリは、head の木に残らないまま、merge で履歴に残ります。** force push をしない規則の下では後から
@@ -18,11 +20,12 @@
 //
 // -from と -to は git の引数に置かず、[gitrev] の取り決めで commit の sha へ解決してから、git rev-list の stdin で渡します。
 //
-// 終了コードは、blobs が実行形式を見つけたときだけ 1 で、ほかの失敗はどれも 2 です —— 違反（commitlint の 1 を含む）と
+// 終了コードは、blobs が実行形式を見つけたときだけ 1、-allow-empty の0件だけ 3 で、ほかの失敗はどれも 2 です —— 違反（commitlint の 1 を含む）と
 // 検査不全を呼び出し側が分けるためです。
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 
@@ -38,6 +41,7 @@ var (
 	errGit        = xerrors.New("git が失敗しました")
 	errShallow    = xerrors.New("浅い取得のリポジトリです。範囲の途中の commit が欠けるので、git fetch --unshallow で完全な履歴を取得してください")
 	errFound      = xerrors.New("実行形式の blob を足す commit があります")
+	errEmptyRange = xerrors.New("範囲の commit が 0 件です")
 	errNoCommits  = xerrors.New("検査対象の commit が 0 件です。参照解決が壊れている可能性があります")
 )
 
@@ -64,7 +68,13 @@ func run(args []string, w io.Writer, tool toolFunc, env envFunc) error {
 	}
 }
 
+// emptyRangeCode は、-allow-empty の範囲が0件だったことの終了コードです。make commitlint-push が読みます。
+const emptyRangeCode = 3
+
 func report(err error, w io.Writer) int {
+	if errors.Is(err, errEmptyRange) {
+		return emptyRangeCode
+	}
 	toolrun.Report("commit-range", err, w)
 
 	return toolrun.ExitCode(err, errFound)

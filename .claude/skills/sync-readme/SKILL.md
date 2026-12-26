@@ -142,16 +142,14 @@ Rewrite the README to match reality.
 ### 6. Verify with Markdown Lint
 
 ```sh
-make ai-md-fix
-make ai-md-lint
+make ai-md-fix MD_GLOBS=<target README>
+make ai-md-lint MD_GLOBS=<target README>
 ```
 
-`make md-fix` applies `markdownlint-cli2 --fix` to the whole repository. `make md-lint` checks the result
-against `.markdownlint-cli2.yaml`. Fix the remaining violations by hand (heading hierarchy, duplicate headings,
-bare URLs). **Do not report completion until `make ai-md-lint` finishes clean.**
-
-`make md-fix` acts on the whole repository, so it can rewrite Markdown unrelated to the target.
-When you report completion, list those files.
+`make md-fix` applies `markdownlint-cli2 --fix`, and `make md-lint` checks the result against `.markdownlint-cli2.yaml`. Without
+`MD_GLOBS` both act on the whole repository, and `md-fix` can rewrite unrelated Markdown. Run them once, at the end, and fix what
+remains by hand (heading hierarchy, duplicate headings, bare URLs). CI checks the whole repository, so do not loop here: report
+what you fixed after the run as 「CI で確かめる」 (*Commands to use* in `AGENTS.md` decides whether to run a check locally).
 
 ### 7. Report
 
@@ -166,7 +164,7 @@ Report the entries you added / removed / fixed, and the files you wrote.
 - [ ] Each child directory with its own README is a one-line digest plus a link (not expanded).
 - [ ] **Did not touch terraform-docs generated regions** (checked with `git diff`).
 - [ ] Confirmed that removed entries are not referenced from elsewhere.
-- [ ] `make ai-md-lint` finished clean.
+- [ ] Ran `make ai-md-lint` once on the target README, fixed what it reported, and reported the rest as 「CI で確かめる」.
 - [ ] Did not rewrite any file other than the target README.
 
 ## Notes

@@ -17,68 +17,46 @@ import (
 )
 
 const (
-	graphFile    = "graph.json"
-	metadataFile = "metadata.json"
-	// graphifyRequirement は、python/graphify.in のうち graphify の要求を持つ行の接頭辞。
-	graphifyRequirement = "graphifyy"
+	graphFile = "graph.json"
 )
 
+// graphifyRequirementRe は、python/graphify.in のうち graphify の要求を持つ行。名前が続く別のパッケージには当てない。
+var graphifyRequirementRe = regexp.MustCompile(`(?i)^graphifyy([^A-Za-z0-9._-]|$)`)
+
 var (
-	errBadGraph    = xerrors.New("❌ graph.json が知識グラフの形ではありません（nodes が空か欠けている）")
-	errBadMetadata = xerrors.New("❌ metadata.json が共有グラフのメタデータの形ではありません")
+	errBadGraph    = xerrors.New("❌ graph.json が知識グラフの形ではありません（nodes が空か欠けている、または built_at_commit が40桁の16進でない）")
 	errNoPin       = xerrors.New("❌ graphify の要求の行が見つかりません")
-	errExtraFiles  = xerrors.New("❌ 共有グラフの artifact が graph.json と metadata.json の2つのファイルではありません")
+	errExtraFiles  = xerrors.New("❌ 共有グラフの artifact が graph.json と provenance.json の2つのファイルではありません")
 	errOutPath     = xerrors.New("❌ 公開の出力先が . か、. か .. の要素を持ちます（先頭の ./ を除く）。一時ディレクトリと出力先を同じ親に置けないので、解いたパスを渡してください")
 	errOutNotDir   = xerrors.New("❌ 公開の出力先がディレクトリではありません（symlink かファイル）")
 	errOutNotEmpty = xerrors.New("❌ 公開の出力先に中身があります。前回の出力を消してから走らせ直してください")
 	errStale       = xerrors.New("❌ 置き場に、取得したものと違う中身があります。そのディレクトリを消してから取り直してください")
 )
 
-// commitRe は、メタデータの生成元の commit として受け付ける形（40桁の16進）。
-var commitRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
-
-// metadata は、共有グラフと一緒に公開する、生成元を表すメタデータである。
-type metadata struct {
-	Branch       string `json:"branch"`
-	SourceCommit string `json:"source_commit"`
-	RunID        string `json:"run_id"`
-	RunAttempt   string `json:"run_attempt"`
-	GeneratedAt  string `json:"generated_at"`
-	Graphify     string `json:"graphify"`
-}
-
-// checkGraph は、data が nodes を1つ以上持つ知識グラフかを確かめます。
-func checkGraph(data []byte) error {
+// readGraph は、data が nodes を1つ以上持つ知識グラフかを確かめ、作った commit（built_at_commit）を返します。
+// graphify は git を起動できないと built_at_commit を書かないので、欠けていれば落とす。
+func readGraph(data []byte) (string, error) {
 	var g struct {
-		Nodes []json.RawMessage `json:"nodes"`
+		Nodes   []json.RawMessage `json:"nodes"`
+		BuiltAt string            `json:"built_at_commit"`
 	}
 	if err := json.Unmarshal(data, &g); err != nil {
-		return xerrors.Wrap(errBadGraph, err.Error())
+		return "", xerrors.Wrap(errBadGraph, err.Error())
 	}
 
-	if len(g.Nodes) == 0 {
-		return errBadGraph
+	if len(g.Nodes) == 0 || !commitRe.MatchString(g.BuiltAt) {
+		return "", errBadGraph
 	}
 
-	return nil
+	if err := checkUniqueKeys(data); err != nil {
+		return "", xerrors.Wrap(errBadGraph, err.Error())
+	}
+
+	return g.BuiltAt, nil
 }
 
-// readMetadata は、data を共有グラフのメタデータとして読みます。ブランチと生成元の commit が欠けていれば落とす。
-func readMetadata(data []byte) (metadata, error) {
-	var m metadata
-	if err := json.Unmarshal(data, &m); err != nil {
-		return metadata{}, xerrors.Wrap(errBadMetadata, err.Error())
-	}
-
-	if m.Branch == "" || !commitRe.MatchString(m.SourceCommit) {
-		return metadata{}, xerrors.Wrap(errBadMetadata, "branch が欠けているか、source_commit が40桁の16進ではありません")
-	}
-
-	return m, nil
-}
-
-// graphifyPin は、PyPI の道具の宣言（python/graphify.in）から graphify の要求の行を返します。
-func graphifyPin(path string) (string, error) {
+// graphifyVersion は、PyPI の道具の宣言（python/graphify.in）の graphify の要求の行（名前[extra]==版）から、版だけを返します。
+func graphifyVersion(path string) (string, error) {
 	f, err := os.Open(path) //nolint:gosec // 宣言の位置は make が固定のパスで渡す
 	if err != nil {
 		return "", xerrors.Wrap(err, "graphify の要求の宣言を開けません")
@@ -88,9 +66,16 @@ func graphifyPin(path string) (string, error) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if strings.HasPrefix(line, graphifyRequirement) {
-			return line, nil
+		if !graphifyRequirementRe.MatchString(line) {
+			continue
 		}
+
+		_, version, ok := strings.Cut(line, "==")
+		if !ok || !pinVersionRe.MatchString(version) {
+			return "", xerrors.Wrapf(errNoPin, "%s の %q から、== で固定した版を読めません", path, line)
+		}
+
+		return version, nil
 	}
 
 	if err := sc.Err(); err != nil {
@@ -100,11 +85,11 @@ func graphifyPin(path string) (string, error) {
 	return "", xerrors.Wrap(errNoPin, path)
 }
 
-// writeShared は、検証した知識グラフとメタデータを dir へ書きます。グラフとメタデータを取得側と同じ検査に掛けてから、
+// writeShared は、検証した知識グラフと生成元の情報を dir へ書きます。両方を取得側と同じ検査と、機械の絶対パスの検査に掛けてから、
 // dir と同じ親の一時ディレクトリへ2つを書き切り、そのディレクトリを1回の rename で dir にする。dir は無いか空でなければ
 // ならず、中身があるか symlink・ファイルなら書かずに落とす。どの段で落ちても、片方だけが新しい状態はできない。
-func writeShared(dir string, graph []byte, m metadata) error {
-	return writeSharedWith(dir, graph, m, publishOps{write: os.WriteFile, rename: os.Rename})
+func writeShared(dir string, graph []byte, p provenance) error {
+	return writeSharedWith(dir, graph, p, publishOps{write: os.WriteFile, rename: os.Rename})
 }
 
 // publishOps は、writeShared が一時ディレクトリへ書く操作と、それを出力先にする操作です。テストが失敗を差し込む境界。
@@ -113,19 +98,24 @@ type publishOps struct {
 	rename func(oldpath, newpath string) error
 }
 
-// writeSharedWith は writeShared の本体です。
-func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) (err error) {
-	if err := checkGraph(graph); err != nil {
-		return err
-	}
-
-	meta, err := json.MarshalIndent(m, "", "  ")
+func writeSharedWith(dir string, graph []byte, p provenance, ops publishOps) (err error) {
+	prov, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
-		return xerrors.Wrap(err, "メタデータの書き出し")
+		return xerrors.Wrap(err, "生成元の情報の書き出し")
 	}
 
-	if _, err := readMetadata(meta); err != nil {
+	if _, err := checkShared(graph, prov); err != nil {
 		return err
+	}
+
+	if err := checkSourceFiles(graph); err != nil {
+		return err
+	}
+
+	for _, data := range [][]byte{graph, prov} {
+		if err := checkMachinePaths(data); err != nil {
+			return err
+		}
 	}
 
 	dir = trimTrailingSeparators(dir)
@@ -151,8 +141,8 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) (err 
 		}
 	}()
 
-	files := map[string][]byte{graphFile: graph, metadataFile: []byte(string(meta) + "\n")}
-	for _, name := range []string{graphFile, metadataFile} {
+	files := map[string][]byte{graphFile: graph, provenanceFile: []byte(string(prov) + "\n")}
+	for _, name := range []string{graphFile, provenanceFile} {
 		if err := ops.write(filepath.Join(staging, name), files[name], 0o600); err != nil {
 			return xerrors.Wrap(err, name)
 		}
@@ -213,7 +203,7 @@ func checkOutDir(dir string) error {
 // dir が無いので何もしない。消せなければ、残ったパスを名指したエラーを返す。
 func removeStaging(dir string) error {
 	var errs []error
-	for _, name := range []string{graphFile, metadataFile} {
+	for _, name := range []string{graphFile, provenanceFile} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -239,26 +229,36 @@ func trimTrailingSeparators(path string) string {
 	return path
 }
 
-// readShared は、取得した dir の知識グラフとメタデータを確かめ、メタデータを返します。
-func readShared(dir string) (metadata, error) {
-	graph, err := os.ReadFile(filepath.Join(dir, graphFile)) //nolint:gosec // dir は道具が作った置き場
+// checkShared は、知識グラフ graph と生成元の情報 prov が、それぞれの形に合い、互いに同じ commit のものかを確かめ、
+// 生成元の情報を返します。
+func checkShared(graph, prov []byte) (provenance, error) {
+	builtAt, err := readGraph(graph)
 	if err != nil {
-		return metadata{}, xerrors.Wrap(err, "共有グラフの graph.json")
+		return provenance{}, err
 	}
 
-	if err := checkGraph(graph); err != nil {
-		return metadata{}, err
-	}
-
-	meta, err := os.ReadFile(filepath.Join(dir, metadataFile)) //nolint:gosec // dir は道具が作った置き場
+	p, err := readProvenance(prov)
 	if err != nil {
-		return metadata{}, xerrors.Wrap(err, "共有グラフの metadata.json")
+		return provenance{}, err
 	}
 
-	return readMetadata(meta)
+	return p, p.matchGraph(builtAt)
 }
 
-// onlyRegularFiles は、dir の直下が通常のファイルだけかを確かめます。
+func readShared(dir string) (provenance, error) {
+	graph, err := os.ReadFile(filepath.Join(dir, graphFile)) //nolint:gosec // dir は道具が作った置き場
+	if err != nil {
+		return provenance{}, xerrors.Wrap(err, "共有グラフの graph.json")
+	}
+
+	prov, err := os.ReadFile(filepath.Join(dir, provenanceFile)) //nolint:gosec // dir は道具が作った置き場
+	if err != nil {
+		return provenance{}, xerrors.Wrap(err, "共有グラフの provenance.json")
+	}
+
+	return checkShared(graph, prov)
+}
+
 func onlyRegularFiles(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -281,7 +281,7 @@ const queryCacheDir = "cache"
 // staleDetailFormat は、errStale に置き場のパスと、違う中身と判じた理由を添える書式です。
 const staleDetailFormat = "%s（%v）"
 
-// onlySharedFiles は、dir が graph.json と metadata.json の2つの通常のファイルだけを持つかを確かめます。allowQueryCache なら、
+// onlySharedFiles は、dir が graph.json と provenance.json の2つの通常のファイルだけを持つかを確かめます。allowQueryCache なら、
 // 取得の後に問い合わせた置き場として、通常のファイルだけを持つ queryCacheDir の名前のディレクトリも許す。展開した artifact
 // には許さない。
 func onlySharedFiles(dir string, allowQueryCache bool) error {
@@ -310,7 +310,7 @@ func onlySharedFiles(dir string, allowQueryCache bool) error {
 
 	slices.Sort(names)
 
-	if !slices.Equal(names, []string{graphFile, metadataFile}) {
+	if !slices.Equal(names, []string{graphFile, provenanceFile}) {
 		return xerrors.Wrapf(errExtraFiles, "%q", names)
 	}
 
@@ -342,7 +342,7 @@ func place(staging, target string) error {
 		return extraErr
 	}
 
-	for _, name := range []string{graphFile, metadataFile} {
+	for _, name := range []string{graphFile, provenanceFile} {
 		want, readErr := os.ReadFile(filepath.Join(staging, name)) //nolint:gosec // staging は道具が作った置き場
 		if readErr != nil {
 			return xerrors.Wrap(readErr, "共有グラフの配置")

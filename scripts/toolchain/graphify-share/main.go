@@ -1,15 +1,18 @@
-// Package main は、Terraform の構成の知識グラフ（make graphify の出力）を公開ブランチごとに共有する道具。
+// Package main は、Terraform の構成の知識グラフ（make graphify-update の出力）を公開ブランチごとに共有する道具。
 //
 //	graphify-share publish -graph <graph.json> -out <dir> -in <graphify.in>
-//	    公開の workflow の中で、知識グラフと生成元のメタデータを artifact の置き場へ書く。公開ブランチ以外の ref では落とす
+//	    公開の workflow の中で、知識グラフと生成元の情報を artifact の置き場へ書く。公開ブランチ以外の ref では落とす
 //	graphify-share fetch [-branch <公開ブランチ>]
-//	    作業ツリーのベースに当たる公開ブランチの、最後に成功した公開の実行の共有グラフを tmp/graphify/shared/ へ取得する
+//	    作業ツリーのベースに当たる公開ブランチの、共有グラフの artifact が残る最も新しい公開の実行から tmp/graphify/shared/ へ取得し、
+//	    手元の HEAD との関係を出す
+//	graphify-share source-branch [-branch <公開ブランチ>]
+//	    fetch が取得元にする公開ブランチの名前だけを出す
 //
 // 公開ブランチは、分岐のパターンの宣言（`.github/settings/branches.json`、ADR-0603 決定1）の release_base の
 // デプロイブランチと、版の形の線である。公開の workflow の起動条件（branch-set: release-base-lines）と同じ宣言から読み、
 // 起動条件のグロブには当たるが版の形でない線の ref では publish が落ちる。
 //
-// fetch は git と gh を利用者の端末の認証のまま使うので、ホストで実行する。
+// fetch と source-branch は git と gh を利用者の端末の認証のまま使うので、ホストで実行する。
 package main
 
 import (
@@ -33,11 +36,11 @@ import (
 const sharedDir = "tmp/graphify/shared"
 
 var (
-	errUsage      = xerrors.New("❌ usage: graphify-share publish -graph <graph.json> -out <dir> -in <graphify.in> | graphify-share fetch [-branch <公開ブランチ>]")
+	errUsage      = xerrors.New("❌ usage: graphify-share publish -graph <graph.json> -out <dir> -in <graphify.in> | graphify-share fetch [-branch <公開ブランチ>] | graphify-share source-branch [-branch <公開ブランチ>]")
 	errNotBranch  = xerrors.New("❌ 公開の workflow がブランチ以外の ref で起動されました")
 	errMissingEnv = xerrors.New("❌ 公開の workflow の環境変数がありません")
 	errNoRun      = xerrors.New("❌ 取得できる共有グラフがありません。公開の workflow をそのブランチで実行してください")
-	errMismatch   = xerrors.New("❌ 共有グラフのメタデータが公開の実行と食い違います")
+	errMismatch   = xerrors.New("❌ 共有グラフの生成元の情報が食い違います")
 )
 
 func main() {
@@ -69,27 +72,48 @@ func run(ctx context.Context, args []string, wd func() (string, error), getenv f
 	case "publish":
 		return publish(args[1:], decl, getenv, now)
 	case "fetch":
-		fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
-		branch := fs.String("branch", "", "取得元の公開ブランチ（空なら作業ツリーから判定する）")
-
-		if err := fs.Parse(args[1:]); err != nil {
-			return xerrors.Wrap(err, "failed to parse flags")
-		}
-
-		if fs.NArg() > 0 {
-			return xerrors.Wrapf(errUsage, "fetch の余分な引数: %v", fs.Args())
+		fs, branch := branchFlags("fetch")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return err
 		}
 
 		return fetch(ctx, root, decl, *branch, gh, out)
+	case "source-branch":
+		fs, branch := branchFlags("source-branch")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return err
+		}
+
+		return printSourceBranch(ctx, decl, *branch, gh, out)
 	default:
 		return xerrors.Wrapf(errUsage, "知らないサブコマンド %q", args[0])
 	}
 }
 
-// publish は、公開の workflow の中で知識グラフとメタデータを out へ書きます。ref が公開ブランチでなければ書かずに落とす。
+// branchFlags は、取得元の公開ブランチを受け取るサブコマンド name のフラグと、その値の置き場を返します。
+func branchFlags(name string) (*flag.FlagSet, *string) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+
+	return fs, fs.String("branch", "", "取得元の公開ブランチ（空なら作業ツリーから判定する）")
+}
+
+// parseFlags は、args を fs で読みます。位置引数は拒む。
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return xerrors.Wrap(err, "failed to parse flags")
+	}
+
+	if fs.NArg() > 0 {
+		return xerrors.Wrapf(errUsage, "%s の余分な引数: %v", fs.Name(), fs.Args())
+	}
+
+	return nil
+}
+
+// publish は、公開の workflow の中で知識グラフと生成元の情報を out へ書きます。ref が公開ブランチでなければ書かずに落とす。
 func publish(args []string, decl branchdecl.Branches, getenv func(string) string, now func() time.Time) error {
 	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
-	graphPath := fs.String("graph", "", "make graphify が書いた graph.json")
+	graphPath := fs.String("graph", "", "make graphify-update が書いた graph.json")
 	outDir := fs.String("out", "", "artifact に上げるファイルの置き場")
 	inPath := fs.String("in", "", "PyPI の道具の宣言（graphify の版を読む）")
 
@@ -101,15 +125,9 @@ func publish(args []string, decl branchdecl.Branches, getenv func(string) string
 		return errUsage
 	}
 
-	ref := getenv("GITHUB_REF")
-	m := metadata{
-		SourceCommit: getenv("GITHUB_SHA"),
-		RunID:        getenv("GITHUB_RUN_ID"),
-		RunAttempt:   getenv("GITHUB_RUN_ATTEMPT"),
-		GeneratedAt:  now().UTC().Format(time.RFC3339),
-	}
-	if ref == "" || m.SourceCommit == "" || m.RunID == "" || m.RunAttempt == "" {
-		return xerrors.Wrap(errMissingEnv, "GITHUB_REF・GITHUB_SHA・GITHUB_RUN_ID・GITHUB_RUN_ATTEMPT")
+	p, ref, err := runProvenance(getenv)
+	if err != nil {
+		return err
 	}
 
 	// 手動の起動はタグでもできる。公開ブランチと同じ名前のタグの木を、そのブランチの共有グラフとして上げない。
@@ -118,61 +136,82 @@ func publish(args []string, decl branchdecl.Branches, getenv func(string) string
 		return xerrors.Wrapf(errNotBranch, "%q", ref)
 	}
 
-	m.Branch = name
+	p.Branch = name
 
-	if !publishes(decl, m.Branch) {
-		return xerrors.Wrapf(errNotPublishing, "ref %q", m.Branch)
+	if !publishes(decl, p.Branch) {
+		return xerrors.Wrapf(errNotPublishing, "ref %q", p.Branch)
 	}
 
-	pin, err := graphifyPin(*inPath)
+	p.GraphifyVersion, err = graphifyVersion(*inPath)
 	if err != nil {
 		return err
 	}
-
-	m.Graphify = pin
 
 	graph, err := os.ReadFile(*graphPath)
 	if err != nil {
 		return xerrors.Wrap(err, "知識グラフ")
 	}
 
-	return writeShared(*outDir, graph, m)
+	p.GraphCommit, err = readGraph(graph)
+	if err != nil {
+		return err
+	}
+
+	p.GeneratedAt = now().UTC().Format(generatedAtLayout)
+
+	return writeShared(*outDir, graph, p)
 }
 
-// fetch は、作業ツリーのベースに当たる公開ブランチの共有グラフを取得し、取得元と置き場と問い方を out へ書きます。
+// sourceBranch は、照会先のリポジトリを origin から決め、resolve が選ぶ公開ブランチと一緒に返します。
+func sourceBranch(ctx context.Context, decl branchdecl.Branches, explicit string, gh github) (repo repoRef, branch string, err error) {
+	repo, err = gh.originRepo(ctx)
+	if err != nil {
+		return repoRef{}, "", err
+	}
+
+	gh.repo = repo
+
+	branch, err = resolve(decl, explicit, sources{
+		current:  func() (string, error) { return gh.currentBranch(ctx) },
+		prBases:  func(head string) ([]string, error) { return gh.prBases(ctx, head) },
+		upstream: func(b string) (string, error) { return gh.upstream(ctx, b) },
+	})
+
+	return repo, branch, err
+}
+
+// printSourceBranch は、fetch が取得元にする公開ブランチの名前だけを out へ書きます。
+func printSourceBranch(ctx context.Context, decl branchdecl.Branches, explicit string, gh github, out io.Writer) error {
+	_, branch, err := sourceBranch(ctx, decl, explicit, gh)
+	if err != nil {
+		return err
+	}
+
+	_, err = fmt.Fprintln(out, branch)
+
+	return err
+}
+
+// fetch は、作業ツリーのベースに当たる公開ブランチの共有グラフを sharedDir の下へ置き、その素性と問い方を out へ書きます。
 func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit string, gh github, out io.Writer) error {
-	repo, err := gh.originRepo(ctx)
+	repo, branch, err := sourceBranch(ctx, decl, explicit, gh)
 	if err != nil {
 		return err
 	}
 
 	gh.repo = repo
 
-	branch, err := resolve(decl, explicit, sources{
-		current:  func() (string, error) { return gh.currentBranch(ctx) },
-		prBases:  func(head string) ([]string, error) { return gh.prBases(ctx, head) },
-		upstream: func(b string) (string, error) { return gh.upstream(ctx, b) },
-	})
+	r, id, skipped, err := gh.newestShared(ctx, branch)
+
+	// 照会か後の段で落ちても、どの実行を飛ばしたかが分かるように、先に出す。
+	for _, s := range skipped {
+		if _, outErr := fmt.Fprintf(out, "飛ばした実行: %d の試行 %d（%s が無いか失効している）\n", s.ID, s.Attempt, artifactName(s.Attempt)); outErr != nil {
+			return xerrors.Join(err, outErr)
+		}
+	}
+
 	if err != nil {
 		return err
-	}
-
-	r, ok, err := gh.latestRun(ctx, branch)
-	if err != nil {
-		return err
-	}
-
-	if !ok {
-		return xerrors.Wrapf(errNoRun, "%s に成功した実行がありません", branch)
-	}
-
-	id, ok, err := gh.artifactID(ctx, r.ID)
-	if err != nil {
-		return err
-	}
-
-	if !ok {
-		return xerrors.Wrapf(errNoRun, "%s の実行 %d の artifact が無いか失効しています", branch, r.ID)
 	}
 
 	parent := filepath.Join(root, sharedDir)
@@ -186,7 +225,7 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 	}
 	defer cleanup()
 
-	if err := gh.download(ctx, r.ID, staging); err != nil {
+	if err := gh.download(ctx, r, staging); err != nil {
 		return err
 	}
 
@@ -194,13 +233,13 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 		return err
 	}
 
-	m, err := readShared(staging)
+	p, err := readShared(staging)
 	if err != nil {
 		return err
 	}
 
-	if m.Branch != branch || m.SourceCommit != r.HeadSHA {
-		return xerrors.Wrapf(errMismatch, "メタデータ %q@%q、実行 %s@%s", m.Branch, m.SourceCommit, branch, r.HeadSHA)
+	if err := p.matchRun(repo, branch, r); err != nil {
+		return err
 	}
 
 	target := filepath.Join(parent, strconv.FormatInt(id, 10))
@@ -209,8 +248,8 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 	}
 
 	rel := filepath.Join(sharedDir, strconv.FormatInt(id, 10), graphFile)
-	_, err = fmt.Fprintf(out, "取得元: %s のブランチ %s\n生成元の commit: %s\n実行: %d（生成 %q、%q）\n保存先: %s\n問い合わせ: make graphify-query GRAPH=%s Q='問い'\n",
-		repo, branch, m.SourceCommit, r.ID, m.GeneratedAt, m.Graphify, rel, rel)
+	_, err = fmt.Fprintf(out, "取得元: %s のブランチ %s\n生成元の commit: %s\n鮮度: %s\n実行: %d の試行 %d（生成 %s、graphify %s）\n保存先: %s\n問い合わせ: make graphify-query GRAPH=%s Q='問い'\n",
+		repo, branch, p.SourceCommit, gh.freshness(ctx, p.GraphCommit), r.ID, r.Attempt, p.GeneratedAt, p.GraphifyVersion, rel, rel)
 
 	return err
 }

@@ -19,7 +19,7 @@ import (
 const composePart = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
 COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
 	$(HOST_GITHUB_TOKEN) \
-	$(call RUN_SCRIPT_HOST_ARGS,toolchain/compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
+	$(call RUN_SCRIPT_HOST_ARGS,toolchain/compose-run) run $(1)
 `
 
 // goodLauncher は、runner.mk の GitHub 用の前置きと同じ形です（3行）。
@@ -1009,7 +1009,10 @@ func Test_checkComposeLauncher(t *testing.T) {
 		"参照が別のコマンドの引数":      {from: "RUNNER_UID=", to: "echo RUNNER_UID=", want: notShape},
 		"代入だけの文の後に道具を起動する":  {from: "$(HOST_GITHUB_TOKEN) $(call", to: "$(HOST_GITHUB_TOKEN); $(call", want: notShape},
 		"token を外す前置きを替える":  {from: "RUN_SCRIPT_HOST_ARGS,", to: "RUN_SCRIPT_HOST,", want: notShape},
-		"組み立ての錠を外す":         {from: ` -lock "$(CURDIR)/tmp/compose-build.lock"`, to: "", want: notShape},
+		"run のサブコマンドを外す":    {from: " run $(1)", to: " $(1)", want: notShape},
+		"ほかのサブコマンドを起動する":    {from: " run $(1)", to: " check-build $(1)", want: notShape},
+		"前の形の引数で起動する":       {from: " run $(1)", to: ` -lock "$(CURDIR)/tmp/compose-build.lock" $(1)`, want: notShape},
+		"知らない引数を足す":         {from: " run $(1)", to: ` run -lock "$(CURDIR)/tmp/compose-build.lock" $(1)`, want: notShape},
 		"make の参照で区切りを変えうる": {from: "RUNNER_UID=", to: "RUNNER_UID=${OTHER} ", want: notShape},
 	}
 	for name, tt := range tests {

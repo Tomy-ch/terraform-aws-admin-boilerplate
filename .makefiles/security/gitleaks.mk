@@ -8,6 +8,10 @@ secret-scan: export RANGE_FROM = $(call literal_value,COMMITLINT_FROM)
 secret-scan:
 	@$(RANGE_FROM_RESOLVE) && $(call RUN_SCRIPT,lint/secret-scan,"$$@") secret-scan gitleaks-range -from "$$RANGE_FROM"
 
+.PHONY: push-refs ## push する commit が、secret-scan の範囲（HEAD まで）か公開済みかを検査（標準入力は git が pre-push へ渡す ref の一覧）
+push-refs:
+	@$(call RUN_SCRIPT,lint/secret-scan,push-refs)
+
 .PHONY: secret-scan-line ## HEAD から届く履歴を走査（線への push。ADR-0302 決定6）
 secret-scan-line:
 	@$(call RUN_SCRIPT,lint/secret-scan,gitleaks-line)

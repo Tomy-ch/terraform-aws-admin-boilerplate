@@ -59,7 +59,7 @@ Do NOT read git history, run diffs, or write any file until both values are conf
 
 - `<FROM_TAG>` exists on `origin` and is reachable from `HEAD`.
 - The working tree may be dirty, but only changes that are committed (i.e., between `<FROM_TAG>` and `HEAD`) will appear in the release notes. If `git status --porcelain` is non-empty, mention this to the user once before writing.
-- Do NOT work directly on a protected branch when committing the generated file (see *Git conventions* in AGENTS.md). The protected set is `conditions.ref_name.include` in `.github/settings/rulesets/common.json`, generated from `.github/settings/branches.json`. Use the current branch as-is for *reading* git state, but instruct the user to commit on an appropriate feature branch if they are currently on a protected branch.
+- Do NOT work directly on a protected branch when committing the generated file (see *Git conventions* in AGENTS.md). The protected set is `conditions.ref_name.include` of each ruleset under `.github/settings/rulesets/`, generated from `.github/settings/branches.json`. Use the current branch as-is for *reading* git state, but instruct the user to commit on an appropriate feature branch if they are currently on a protected branch.
 
 ## What you may change
 
@@ -244,7 +244,7 @@ Only write after the user confirms.
 ### 6. Verify with Markdown Lint
 
 Limit the MD_GLOBS of `make ai-md-fix` to the actual output file. If the file has generated regions, format a temporary copy and apply only the fixes to the human-written regions.
-Then run `make ai-md-lint`, fix the in-scope violations, and re-check. Report out-of-scope violations. Do not report completion until the check succeeds.
+Run `make ai-md-lint` on the actual output file using the same `MD_GLOBS`. Run fix and lint once at the end. Correct remaining in-scope violations by hand and report those fixes as 「CI で確かめる」. Report any out-of-scope violations. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 ### 7. Final Verification
 
@@ -267,7 +267,7 @@ Confirm the following before reporting completion:
 - [ ] Issues closed as completed collected, and the excluded ones (scheduled reports and the like) stated at the start of the section
 - [ ] Preview confirmed by the user
 - [ ] `.github/release/<NEW_VERSION>.md` written
-- [ ] `make ai-md-lint` exits cleanly
+- [ ] `make ai-md-lint` ran once on it; what was fixed afterwards is reported as 「CI で確かめる」
 - [ ] User informed that no git operations were performed
 
 ## Notes

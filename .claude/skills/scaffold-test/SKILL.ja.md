@@ -50,8 +50,6 @@
 **起動するもの（`make` 経由）**:
 
 - `make ai-go-fmt` —— 生成したテストファイルを整形する。
-- `make ai-go-test` —— 生成したテストを走らせる。
-- `make ai-go-test-cover` + `make ai-cover-gate` —— 総カバレッジが下限を割っていないかを見る。
 
 **触らないもの**:
 
@@ -136,8 +134,8 @@ sibling test と README が衝突したら README が勝つ。
    対象**（失敗経路が `tb.Fatalf` を呼ぶヘルパなど）で、それでも規約名の `TestXxx` を宣言し、
    `t.Skip("<なぜ検証できないか>")` を書く。**「他のテストがカバーしている」は免除ではない** ——
    そのテストが縮んだ後も緑のままになる。
-   **枠が在るかどうかは `make test-mapping` が検査する**（`.lefthook.yaml` の pre-commit と
-   `.github/workflows/go-test.yaml`）。判定の詳細はそのツールの doc コメントが持つので写さない。
+   **枠が在るかどうかは `make test-mapping` が検査する**（CI の
+   `.github/workflows/go-test.yaml` が走らせる）。判定の詳細はそのツールの doc コメントが持つので写さない。
    **道具は規則1 と同じ範囲を受ける。** 公開された対象は `TestFoo` と `Test_Foo`（メソッドは
    `TestT_Bar` と `Test_T_Bar`）の**どちらか一方**が在れば通し、両方在るのは違反である。
    非公開の関数は `Test_foo` だけを受ける。**型は対象外**で、道具が見るのは関数とメソッドだけである。
@@ -263,22 +261,22 @@ func Test<Subject>(t *testing.T) {
 
 1. `make ai-go-fmt` —— 新しいテストファイルを整形する。対象外のファイルが整形されたら、その差分を
    ユーザーへ差し出す。
-2. `make ai-go-lint` —— testifylint の `require-error` ほか、静的解析が通ることを見る。
-3. `make ai-go-test` —— 生成したテストが通ることを確かめる。
-4. `make ai-go-test-cover` + `make ai-cover-gate` —— 総カバレッジが下限を割っていないことを見る。
-   下限は `.makefiles/go/test.mk` の `COVERAGE_THRESHOLD` が持つ。**ここへ数値を写さない。**
-5. **退化入力のケースを摂動で確かめる。** これがこのリポジトリで最も高く付く欠陥なので、
+2. 生成したテストだけを走らせる: `GOWORK=off go -C scripts test ./<package> -run '^(<生成した TestXxx>|…)$'`。次の段は、これが
+   先に通っていることを要する。
+3. **退化入力のケースを摂動で確かめる。** これがこのリポジトリで最も高く付く欠陥なので、
    「エラーを主張するケース」を書いたら、**対象側の番兵を一時的に落として、そのケースが
    FAIL することを確かめ、戻す。** 摂動の下でも緑のままのケースは、何も守っていない。
    退化入力のケースに対しては必須であり、通常のケースについては回帰を固定する目的のものに対して行う。
 
-`make ai-go-test` が落ちたとき:
+lint、テストの全件、`test-mapping`、カバレッジの下限は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。「CI で確かめる」と報告する。
+
+生成したテストが落ちたとき:
 
 - 生成したテストファイルはそのまま残す。ユーザーが読めるように。
 - 落ちたテスト名と assert のメッセージを差し出す。
 - **自動で巻き戻さない** —— テストを直すのか対象を直すのかはユーザーが決める。
 
-`make ai-cover-gate` が落ちたときは、不足している観点を挙げて次の起動へ渡す。
+CI で `cover-gate` が落ちたときは、不足している観点を挙げて次の起動へ渡す。
 
 ## 制約（要約）
 
@@ -323,6 +321,6 @@ func Test<Subject>(t *testing.T) {
 - [ ] エラーの assert がすべて `require.*`、終端の値の検証がすべて `assert.*` である。
 - [ ] フィクスチャが `t.TempDir()` の下にあり、リポジトリの実物を読んでいない。
 - [ ] 被テスト対象のソースファイルを編集していない。
-- [ ] `make ai-go-fmt` / `make ai-go-lint` / `make ai-go-test` / `make ai-test-mapping` が通った。
-      `make ai-cover-gate` が落ちていない。
+- [ ] `make ai-go-fmt` を走らせ、生成したテストが通った。`go-lint`、`go-test` の全件、`test-mapping`、`cover-gate` には、
+      報告で「CI で確かめる」と書いた。
 - [ ] 退化入力のケースを摂動で確かめた。

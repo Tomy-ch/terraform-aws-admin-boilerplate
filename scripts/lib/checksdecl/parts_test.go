@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// partsDecl は、部分を持つ検査 bundle と、部分を持たない検査 solo の宣言。bundle の paths は部分の paths の和。
 const partsDecl = `{"checks": [
 	{"name": "solo", "workflow": "solo.yaml", "paths": ["s/**"], "scope": "tree", "required": true},
 	{"name": "bundle", "workflow": "bundle.yaml", "paths": ["a/**", "b/**", "shared"], "scope": "tree", "required": true, "parts": [
@@ -51,7 +50,8 @@ func TestParse_parts(t *testing.T) {
 		"部分の名前が検査の名前と重なる":      {`{"name": "pa",`, `{"name": "solo",`, "重なっています"},
 		"部分の名前が束の検査の名前と重なる":    {`{"name": "pa",`, `{"name": "bundle",`, "重なっています"},
 		"部分の名前が他の部分と重なる":       {`{"name": "pb",`, `{"name": "pa",`, "重なっています"},
-		"部分の未知のキー":             {`{"name": "pa",`, `{"x": 1, "name": "pa",`, "unknown field"},
+		"部分の未知のキー":             {`{"name": "pa",`, `{"x": 1, "name": "pa",`, `キー "x"`},
+		"部分に検査のキー":             {`{"name": "pa",`, `{"scope": "tree", "name": "pa",`, "unknown field"},
 		"plan_env を持つ検査に部分を置く": {`"required": true, "parts"`, `"required": true, "plan_env": "dev", "contexts": ["x"], "parts"`, "plan_env を持たない検査にだけ"},
 	} {
 		t.Run(name+"なら ErrDecl", func(t *testing.T) {

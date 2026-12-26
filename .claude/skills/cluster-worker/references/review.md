@@ -2,14 +2,14 @@
 
 This is the detail of `/cluster-worker` §5. The three subjects (`/impl-review`, `/test-review`, `/settle-comments`) and
 the discipline for responding to reviews are owned by `AGENTS.md` *Review arrangement*. The procedure for running Codex
-(a model from another company) as an additional finder is owned by
-`.claude/skills/impl-review/references/codex-reviewer.md` and `.claude/skills/impl-review/references/codex-run.md`.
+(a model from another company) as an additional finder is in `local.md` *Reviews*
+(`local.md` is `.claude/skills/cluster-bootstrap/references/local.md`).
 What is written here is how reviews are run in a cluster, and what was learned over repeated rounds.
 
 ## 1. What to run
 
-- `AGENTS.md` *Review arrangement* requires asking which skills to run. The answer in a cluster (both; when skipping,
-  "省略と見積もり") is owned by `/cluster-worker` §5 and `/cluster-bootstrap` §2. A single window asks as `AGENTS.md`
+- `AGENTS.md` *Review arrangement* requires asking which skills to run. The cluster default and the rule for skipping
+  are owned by `/cluster-worker` §5. A single window asks as `AGENTS.md`
   says.
 - `/settle-comments` is not subject to the estimate; run it unconditionally at the end of implementing (before commit
   and review). Apply only deletions and shortenings, and
@@ -25,9 +25,9 @@ lead checks it before approving.
 | --- | --- |
 | `低` | docs, comments, naming only |
 | `通常` | everything else |
-| `高` | permissions, check verdicts or exemptions, crossing account or use case boundaries, changes to ADR decisions, large diffs |
+| `高` | permissions, check verdicts or exemptions, crossing the boundaries that `local.md` *Reviews* names, changes to ADR decisions, large diffs |
 
-- The Codex model recommendation is owned by `.claude/skills/impl-review/references/codex-run.md` §2. If the lead's first
+- The Codex model recommendation is in `local.md` *Reviews*. If the lead's first
   instruction overrides the model assignment, follow it. Without an override, leave the reviewer model to
   `/impl-review`'s automatic selection (a model different from the implementer's).
 - While Codex is unavailable due to its usage limit, ask the lead whether you may proceed with a substitute review. If
@@ -48,18 +48,17 @@ lead checks it before approving.
 
 ## 4. What to pass Codex
 
-- **Do not put 12-digit numbers in the input (instructions, diffs, drafts, logs)** (the scan form is `/cluster-worker`
+- **Do not put any value that `local.md` *Public-text patterns* forbids there in the input to Codex (instructions, diffs, drafts, logs)** (the scan form is `/cluster-worker`
   §7). Fixture IDs and lockfile hashes count too. Scan and mask before passing. Exclude lockfiles from the diff and pass
   only the shape of their head.
-- When an ID fixture in a Go test needs 12 digits, write it as a concatenation such as `"1111"+"1111"+"1111"`.
 - Do not write credential-shaped values (user:pass embedded in a URL, key shapes) in test fixtures. Do not line up
   token, key or secret with long words in case names (they hit the generic rules of the secret scan).
 - Codex's tree has neither .git nor gh. For fact-checking documents (release notes and the like), create files that
   copy the issue list, PR merges and commit subjects, and have it read them.
 - Codex's output lands under `tmp/` of the worktree that called it. Copy it before cleanup.
 - When Codex drafts an impl-issue plan, it tends to miss constraints outside the tree (the test policy, the editable
-  scope). Put into the plan review instructions the viewpoint of checking against the Test Strategy of
-  `scripts/README.md` and the editable scope.
+  scope). Put into the plan review instructions the viewpoint of checking against the test policy
+  (`local.md` *Reviews*) and the editable scope.
 
 ## 5. Handling findings
 
@@ -68,7 +67,8 @@ lead checks it before approving.
   "addition" are mixed in.
 - Pass the verifier only the claim and the location, not the finder's reasoning. If you ask "did this commit introduce
   it", also pass the verifier the start of the scope.
-- Write the reason for each finding you do not adopt in the PR body.
+- Write the reason for each finding you do not adopt in the PR body. **In a run of `/impl-issue`, when not adopting a finding, or
+  fixing it differently, hits one of its trip-wires, that trip-wire comes first**; this section and §6 do not replace it.
 - For findings whose classification is decided by approved ADR wording, do not adopt them, and give the wording as the reason;
   write a reason for each one in the impl review section of the body. If you want to change it, raise it separately as
   an ADR revision.
@@ -89,6 +89,8 @@ lead checks it before approving.
   edge differences that do not change the meaning of the feature, and list the forms you did not adopt in the body.
 - If the side that checks a deliberately broken form is code on the PR side, it could be passed by rewriting the check.
   You may write it under "保証しないこと" and stop the rounds.
+- Write the findings left after stopping in the PR body, with the reason for each. In a cluster, a fourth re-review needs
+  the lead's answer (`/cluster-worker` §5).
 - When findings keep hitting the same spot, changing the design takes fewer rounds.
 - Behavior-preserving fixes in response to findings from Sonar and the like (splitting a function, replacing with a
   constant) get one review at low reasoning effort. Do not re-review comment-only fixes.
@@ -113,8 +115,8 @@ lead checks it before approving.
 
 - In the PR body, write impl and test separately: scope, model, finding counts and their handling (fixed CONFIRMED, the
   reasons for not adopting).
-- When you fix a skill (`.claude/skills/`), go through `/manage-skill`, complete its §4 and the Definition of Done
-  checks (`make ai-skill-lint`, `make ai-adr-lint`, `make ai-md-lint`, by exit code) and the cross-check of the
+- When you fix a skill (`.claude/skills/`), go through `/manage-skill`, complete the checks
+  it owns (by exit code; their names are in `local.md` *Reviews*) and the cross-check of the
   description against the body,
   and write that in the body. If it is not Claude-only, port it to the Codex side with `/sync-ai`. Port improvements
   added by the receiving Codex back to the Claude side. Do not run the handoff while another agent is editing the same
