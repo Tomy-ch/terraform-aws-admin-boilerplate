@@ -81,7 +81,7 @@ None of the rules in `.claude/skills/cluster-bootstrap/references/stricter-rules
 
 ## Reviews
 
-- Open the draft PR first. Run both reviews once its CI is green, on that head, `/impl-review` with `--no-comment`. Re-review the response commits before the push, and put them
+- Open the draft PR first. Run both reviews once its CI is green, on that head. Re-review the response commits before the push (`/impl-review` always with `--no-comment`), and put them
   into one push: each push runs CI again.
 - The procedure for Codex is in `.claude/skills/impl-review/references/codex-reviewer.md` and
   `.claude/skills/impl-review/references/codex-run.md`. The model recommendation is in §2 of the latter.

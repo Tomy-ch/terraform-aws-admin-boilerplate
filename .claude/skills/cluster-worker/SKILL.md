@@ -312,7 +312,7 @@ Start at `merge 済` (§2 step 9) and finish before the next worktree is cut, so
 lead says that your next assignment goes on in the same worktree. In a wind-down, start at the lead's instruction. The lead
 removes the worktree, and the branch where `local.md` *Workspace* says so: a worker cannot remove the worktree it is in.
 
-1. Copy the records in `tmp/` worth keeping, whoever wrote them (plans, reviews, Codex output), to
+1. Look through `tmp/`, and copy every record worth keeping, whoever wrote it (plans, reviews, Codex output), to
    `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout. Do not copy bin or build artifacts.
    Confirm with `diff -r <source> <copy>` for each file or directory you copied that nothing is missing or different.
 2. Confirm it is safe to remove: the PR is MERGED, zero commits are missing from origin, zero uncommitted changes.

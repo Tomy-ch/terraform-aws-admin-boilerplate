@@ -81,8 +81,8 @@
 
 ## レビュー
 
-- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。`/impl-review` には
-  `--no-comment` を渡す。応答の commit は、push の前に再レビューし、1回の push にまとめる。push のたびに CI がもう1回走るからである。
+- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。`/impl-review` には、
+  再レビューでも `--no-comment` を渡す。応答の commit は、push の前に再レビューし、1回の push にまとめる。push のたびに CI がもう1回走るからである。
 - Codex の手順は `.claude/skills/impl-review/references/codex-reviewer.md` と
   `.claude/skills/impl-review/references/codex-run.md` にある。モデルの推奨は後者の §2 にある。
 - 変更を `高` にする境界は、アカウントとユースケースである。

@@ -40,11 +40,11 @@ gh pr checks <PR> --json name,state,link
   見出しにした PR のコメントに記録を書く。head の SHA、何が変わったか、何を確かめたか、省いたスキルのそれぞれ、理由、見積もりを
   書く。本文は自動の側が書き直すことがあるので、残る写しはコメントである。`AGENTS.md` が本文への記録を求める所では、本文にも
   同じ記録を書き、merge の前に、残っていることと、その編集で CI が起動したなら緑であることを確かめる。厳しい規則 *Choice of reviews* が有効なら、その §3 をここにも当てる。コメントがレビューの記録と「merge 可」の報告の代わりになるのは、次がすべて成り立つときだけである。この節のほかの項は、そのまま当てる。
-  - PR と、その commit のすべてが、自動のものである。次の命令は `true` と bot の名前、続けて commit ごとの作者・committer・署名の確かめを出す。
+  - PR と、その commit のすべてが、自動のものである。次の命令は `Bot` とその名前、続けて commit ごとの作者・committer・署名の確かめを出す。
     順に、同じ bot、`web-flow` かその bot、`true` である。それ以外が出たら、その PR を先に両方のレビューに掛ける。
 
     ```sh
-    gh pr view <PR> --json author --jq '.author | "\(.is_bot) \(.login)"'
+    gh api "repos/{owner}/{repo}/pulls/<PR>" --jq '"\(.user.type) \(.user.login)"'
     gh api --paginate "repos/{owner}/{repo}/pulls/<PR>/commits" --jq '.[] | "\(.author.login) \(.committer.login) \(.commit.verification.verified)"'
     ```
 
