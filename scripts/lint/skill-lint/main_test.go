@@ -187,6 +187,17 @@ func Test_run(t *testing.T) {
 					"  .codex/agents/solo.toml\n" +
 					"    :0  エージェントの宣言の `name` がファイル名と食い違います: `other`\n",
 			},
+			"スキルの文書の違反と役の本文の違反": {
+				mutate: func(f map[string]string) {
+					f[".claude/skills/commit/SKILL.md"] = "`make no-such`\n"
+					f[".claude/agents/reviewer.md"] = "`make md-lnt`\n"
+				},
+				wantOut: "❌ skill-lint: 2 件の不整合\n\n" +
+					"  .claude/agents/reviewer.md\n" +
+					"    :1  存在しない make ターゲットを参照しています: `make md-lnt`\n\n" +
+					"  .claude/skills/commit/SKILL.md\n" +
+					"    :1  存在しない make ターゲットを参照しています: `make no-such`\n",
+			},
 			"Codex の文書の $ の参照に続く、節を宣言しないスキルの節": {
 				mutate: func(f map[string]string) {
 					f[".codex/skills/commit/SKILL.md"] = "---\nname: commit\ndescription: 説明\n---\n`$commit` §2\n"
@@ -579,6 +590,20 @@ func Test_checkTree(t *testing.T) {
 			require.NoError(t, os.Chmod(doc, 0o000))
 			_, _, _, err := checkTree(root, codexTree, skills, map[string]bool{}, targets)
 			require.ErrorIs(t, err, fs.ErrPermission)
+		})
+
+		// SKILL.md は節の読み取りが先に開くので、文書の読み取りの失敗はほかの文書で確かめる。
+		t.Run("SKILL.md のほかの文書が読めなければ、飛ばさずにパスを添えてエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/skills/commit/SKILL.md":        "`/commit`\n",
+				".claude/skills/commit/references/a.md": "`/commit`\n",
+			})
+			link := filepath.Join(root, ".claude", "skills", "commit", "references", "broken.md")
+			require.NoError(t, os.Symlink(filepath.Join(root, "無い.md"), link))
+			_, _, _, err := checkTree(root, claudeTree, skills, map[string]bool{}, targets)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			assert.ErrorContains(t, err, "broken.md")
 		})
 	})
 }
@@ -1429,6 +1454,18 @@ func Test_collectDocs(t *testing.T) {
 			t.Parallel()
 			_, err := collectDocs(t.TempDir(), claudeTree.skillsDir)
 			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
+
+		t.Run("走査できないディレクトリは、飛ばさずにパスを添えてエラーにする", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "root は権限の無いディレクトリも読める")
+			root := fixture(t, soundRepo())
+			closed := filepath.Join(root, ".claude", "skills", "closed")
+			require.NoError(t, os.Mkdir(closed, 0o000))
+			t.Cleanup(func() { assert.NoError(t, os.Chmod(closed, 0o755)) })
+			_, err := collectDocs(root, claudeTree.skillsDir)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			assert.ErrorContains(t, err, "closed")
 		})
 	})
 }
