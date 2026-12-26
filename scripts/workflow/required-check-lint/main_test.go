@@ -64,7 +64,7 @@ func validTree() map[string]string {
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
   {"name": "b", "workflow": "b.yaml", "paths": ["x/**", ".github/workflows/b.yaml"], "scope": "change", "required": true}
 ]}`,
-		"wf/pr-gate.yaml":     strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
+		"wf/ci-gate.yaml":     strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
 		"wf/line-verify.yaml": strings.Replace(lineVerifySrc, "  push:\n", "  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", 1),
 		"wf/scheduled-verify.yaml": `on:
   workflow_dispatch:
@@ -522,12 +522,12 @@ func Test_run(t *testing.T) {
 			})
 		}
 
-		t.Run("pr-gate.yaml が無ければ落ちる", func(t *testing.T) {
+		t.Run("ci-gate.yaml が無ければ落ちる", func(t *testing.T) {
 			t.Parallel()
-			root := writeFixture(t, treeWith(map[string]string{"wf/pr-gate.yaml": ""}))
+			root := writeFixture(t, treeWith(map[string]string{"wf/ci-gate.yaml": ""}))
 			var out bytes.Buffer
 			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "pr-gate.yaml がありません")
+			assert.Contains(t, out.String(), "ci-gate.yaml がありません")
 		})
 
 		// 入口が新しい検査を呼ばなくなっても、関数を直接呼ぶテストは緑のままである。

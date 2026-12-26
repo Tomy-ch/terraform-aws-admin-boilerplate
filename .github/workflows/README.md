@@ -10,7 +10,7 @@ and the check definitions by `.makefiles/`. This directory owns **only the trigg
 
 | Group | When it runs | What it does |
 | --- | --- | --- |
-| Pull Request gate | Pull Requests targeting a line | Each check's workflow starts itself on that Pull Request, and `pr-gate.yaml` waits for the runs of the checks that must run and stops the merge on lint / tests / drift between declaration and reality |
+| Pull Request gate | Pull Requests targeting a line | Each check's workflow starts itself on that Pull Request, and `ci-gate.yaml` waits for the runs of the checks that must run and stops the merge on lint / tests / drift between declaration and reality |
 | Line verification | Push to a line | The workflow of each required check determined by the tree alone (for checks started as a group, the grouping workflow) starts on that push without path filtering, and `line-verify.yaml` waits for their runs. Promotion to a deploy branch waits for its success |
 | Manual verification | Manual | `scheduled-verify.yaml` runs the same checks as line verification against the chosen ref (the manual-run row of ADR-0401 decision 8). It stops no merge and no promotion, and has no notification. Creating a Release tag needs its results |
 | Path to deploy branches | Pull Requests targeting a deploy branch | The per-target `deploy-gate-<env>.yaml` reports the source of the commit entering the deploy branch and the plan of the target env. `deploy-gate.yaml` holds the check common to all targets (`call-trivy-release-gate`) |
@@ -54,7 +54,7 @@ the `repo-settings/` row). Comparisons of values moved into `env:` or step / job
 
 ## Pull Request gate
 
-The checks of Pull Requests targeting a line (marker `# branch-set: gate`) are judged in one context by job `ci-gate` of `pr-gate.yaml`
+The checks of Pull Requests targeting a line (marker `# branch-set: gate`) are judged in one context by job `ci-gate` of `ci-gate.yaml`
 (ADR-0603 decisions 17 and 18). The line ruleset (`lines`) requires
 only `ci-gate`. Which checks run on which paths is owned by [`checks.json`](../settings/checks.json) (key semantics are in
 "checks.json" of [`.github/settings/README.md`](../settings/README.md)). The judgment is owned by `scripts/release/ci-gate` (`poll`).
@@ -100,7 +100,7 @@ only `ci-gate`. Which checks run on which paths is owned by [`checks.json`](../s
   `select` judges only on Pull Requests and not on the removed tree, so line verification, manual verification, and the removed tree run every part.
   The judgment step counts as success only steps skipped because they were not selected, and fails when no step of a selected part exists. The gate
   reads only the conclusion of that run. The shape is checked by `make required-check-lint` and `make actions-cutoff-lint`
-- **A new head cancels the gate of the earlier head.** The `concurrency` of `pr-gate.yaml` is a fixed group with `cancel-in-progress: true`, and the gate of the new head
+- **A new head cancels the gate of the earlier head.** The `concurrency` of `ci-gate.yaml` is a fixed group with `cancel-in-progress: true`, and the gate of the new head
   reports. If the gate's run cannot start, `ci-gate` is not reported and the merge stops (ADR-0603 decision 18)
 - **After changing the base, push or reopen the Pull Request.** The checks do not trigger on `edited`, so a changed base does not start them, and the gate, which counts only runs
   created after the change, fails. This holds even when the base is changed back. A push or closing and reopening the Pull Request starts them. Editing only the title or the body reruns only the gate
@@ -196,7 +196,7 @@ are in the `required-check-lint/` row of [`scripts/README.md`](../../scripts/REA
 - Between the check-triggers markers of the workflows of checks that start themselves and of `removal-gate.yaml` and `plan-gate.yaml` (the triggers, the run title, and the workflow's
   `concurrency`), the text is the same as what `make check-triggers-apply` writes from the declaration. No other workflow has the markers, no two checks share one workflow,
   no check uses the name of a grouping workflow, and no workflow absent from the declaration starts on a Pull Request to a line
-- `pr-gate.yaml` triggers only on `pull_request`, its `concurrency` is only the fixed group and `cancel-in-progress: true`, and it has only job `ci-gate`.
+- `ci-gate.yaml` triggers only on `pull_request`, its `concurrency` is only the fixed group and `cancel-in-progress: true`, and it has only job `ci-gate`.
   That job has only `runs-on`, `timeout-minutes` (longer than the 60-minute polling limit), `permissions` (only `actions: read`, `contents: read`, and `pull-requests: read`), and `steps`,
   and its steps, besides the egress-generated triple, are exactly a checkout without `ref`, setup-go, fetching the Go modules, and `make ci-gate-poll`
 - `line-verify.yaml` triggers only on `push`, that push includes every line without path filtering, and it has only job `line-gate`. The job has the same shape as `ci-gate`,
@@ -1038,7 +1038,7 @@ yet gets 15 minutes.
 | `deploy-gate-<env>.yaml:detect-infra-code`, `plan-gate.yaml:detect-infra-code`, `terraform-apply.yaml:apply-infra-code-gate`, `terraform-apply.yaml:apply-resource-order-check`, `terraform-apply.yaml:apply-layer-check`, `terraform-apply.yaml:apply-root-check` | 15 | Same as above (new) |
 | `removal-gate.yaml:select`, `plan-gate.yaml:select`, `repo-lint.yaml:select` | 10 | No measurable completed run (new). Runs only the change judgment (`make ci-changes`) |
 | The job `comment` of each check | 10 | Measured at most 94 seconds. Only downloads the body and posts it |
-| `pr-gate.yaml:ci-gate` | 70 | Longer than the 60-minute polling limit of `make ci-gate-poll`, so that the gate reaches its own verdict before the job is cut off |
+| `ci-gate.yaml:ci-gate` | 70 | Longer than the 60-minute polling limit of `make ci-gate-poll`, so that the gate reaches its own verdict before the job is cut off |
 | The 3 jobs of `terraform-unlock.yaml` | 15 | Same as above (new). Unlike the apply job, does not call terraform |
 | `terraform-apply.yaml:revert-plan`, `terraform-apply.yaml:revert-push` | 15 | Same as above (new). Does not call terraform |
 | The 2 plan body jobs of `deploy-gate-admin.yaml`, the 2 apply jobs of `terraform-apply.yaml`, the 2 drift jobs of `terraform-drift.yaml` | 30 | Calls the AWS API. Set shorter than the role session (3600 seconds) |

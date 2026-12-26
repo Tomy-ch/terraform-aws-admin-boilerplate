@@ -12,7 +12,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 
 | 群 | いつ走るか | 何をするか |
 | --- | --- | --- |
-| Pull Request の gate | 線宛の Pull Request | 各検査の workflow がその Pull Request で自身を起動し、`pr-gate.yaml` が走るべき検査の run を待って、lint / テスト / 宣言と実体のずれで merge を止める |
+| Pull Request の gate | 線宛の Pull Request | 各検査の workflow がその Pull Request で自身を起動し、`ci-gate.yaml` が走るべき検査の run を待って、lint / テスト / 宣言と実体のずれで merge を止める |
 | 線の検証 | 線への push | 木だけで決まる required の検査の workflow（まとめて起動する検査では、束ねる workflow）が、その push で path で絞らずに起動し、`line-verify.yaml` がその run を待つ。デプロイブランチへの昇格はその成功を待つ |
 | 手動の検証 | 手動 | `scheduled-verify.yaml` が、線の検証と同じ検査を選んだ ref に走らせる（ADR-0401 決定8 の手動の起動の行）。merge も昇格も止めず、通知を持たない。Release のタグを打つには、その結果が要る |
 | デプロイブランチへの経路 | デプロイブランチ宛の Pull Request | 宛先ごとの `deploy-gate-<env>.yaml` が、デプロイブランチへ入る commit の出所と、その宛先の env の plan を報告する。`deploy-gate.yaml` は、すべての宛先に共通の検査（`call-trivy-release-gate`）を持つ |
@@ -56,7 +56,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 
 ## Pull Request の gate
 
-線（印 `# branch-set: gate`）宛の Pull Request の検査は、`pr-gate.yaml` の job `ci-gate` が1つの context で
+線（印 `# branch-set: gate`）宛の Pull Request の検査は、`ci-gate.yaml` の job `ci-gate` が1つの context で
 判定する（ADR-0603 決定17・18）。線の ruleset（`lines`）が required とするのは
 `ci-gate` だけである。どの検査をどの path で走らせるかは [`checks.json`](../settings/checks.json) が持つ（キーの意味は
 [`.github/settings/README.md`](../settings/README.md) の「checks.json」）。判定は `scripts/release/ci-gate`（`poll`）が持つ。
@@ -101,7 +101,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   `select` は Pull Request でだけ、取り除いた後の木でないときだけ判定するので、線の検証・手動の検証・取り除いた後の木は全部の部分を走らせる。
   判定の step は、選ばれずに飛ばした step だけを成功に数え、選ばれた部分の step が1つも無ければ落とす。gate は
   その run の結論だけを読む。形は `make required-check-lint` と `make actions-cutoff-lint` が見る
-- **新しい head は、前の head の gate を取り消す。** `pr-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
+- **新しい head は、前の head の gate を取り消す。** `ci-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
   gate が報告する。gate の run が起動できなければ `ci-gate` は報告されず、merge は止まる（ADR-0603 決定18）
 - **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、変更より後に作られた run だけを数える
   gate は失敗する。base を元に戻しても同じである。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
@@ -197,7 +197,7 @@ ruleset が直接 required とする context は、merge の前に**報告され
 - 自身で起動する検査の workflow と、`removal-gate.yaml`・`plan-gate.yaml` の check-triggers の印の間（起動の条件・run の題・workflow の
   `concurrency`）が、`make check-triggers-apply` が宣言から書くものと同じであること。ほかの workflow が印を持たず、2つの検査が1つの workflow を共有せず、
   検査が束ねる workflow の名前を使わず、宣言に無い workflow が線への Pull Request で起動しないこと
-- `pr-gate.yaml` が `pull_request` だけで起動し、`concurrency` が決まった group と `cancel-in-progress: true` だけで、job `ci-gate` だけを持つこと。
+- `ci-gate.yaml` が `pull_request` だけで起動し、`concurrency` が決まった group と `cancel-in-progress: true` だけで、job `ci-gate` だけを持つこと。
   その job が `runs-on`・`timeout-minutes`（問い合わせの上限の60分より長い）・`permissions`（`actions: read`・`contents: read`・`pull-requests: read` だけ）・`steps` だけを持ち、
   その steps が、egress が生成した三つ組のほかに、`ref` の無い checkout・setup-go・Go の module の取得・`make ci-gate-poll` の並びちょうどであること
 - `line-verify.yaml` が `push` だけで起動し、その push がすべての線を path で絞らずに含み、job `line-gate` だけを持つこと。その job が、自分の決まった group・
@@ -1042,7 +1042,7 @@ truthy 側へ置く。
 | `deploy-gate-<env>.yaml:detect-infra-code`、`plan-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
 | `removal-gate.yaml:select`、`plan-gate.yaml:select`、`repo-lint.yaml:select` | 10 | 実測できる完了 run が無い（新設）。変更の判定（`make ci-changes`）だけを走らせる |
 | 各検査の job `comment` | 10 | 実測の最大は94秒。本文を取って投稿するだけである |
-| `pr-gate.yaml:ci-gate` | 70 | `make ci-gate-poll` の問い合わせの上限の60分より長くし、job が切られる前に gate が自身の判定に届くようにする |
+| `ci-gate.yaml:ci-gate` | 70 | `make ci-gate-poll` の問い合わせの上限の60分より長くし、job が切られる前に gate が自身の判定に届くようにする |
 | `terraform-unlock.yaml` の3 job | 15 | 同上（新設）。apply の job と違い terraform を呼ばない |
 | `terraform-apply.yaml:revert-plan`、`terraform-apply.yaml:revert-push` | 15 | 同上（新設）。terraform を呼ばない |
 | `deploy-gate-admin.yaml` の plan の本体の2 job、`terraform-apply.yaml` の apply の2 job、`terraform-drift.yaml` の drift の2 job | 30 | AWS の API を呼ぶ。role の session（3600 秒）より短く置く |

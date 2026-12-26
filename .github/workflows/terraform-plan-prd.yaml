@@ -1,6 +1,6 @@
 name: Terraform Plan prd
 
-# prd の env の root の plan（規則は README.md の「plan の job」）。pr-gate.yaml が、base が prd へ変更を運ぶ線の
+# prd の env の root の plan（規則は README.md の「plan の job」）。ci-gate.yaml が、base が prd へ変更を運ぶ線の
 # Pull Request で呼ぶ。prd のデプロイブランチへの Pull Request の plan は、deploy-gate-prd.yaml の native の job が報告する。
 
 on:

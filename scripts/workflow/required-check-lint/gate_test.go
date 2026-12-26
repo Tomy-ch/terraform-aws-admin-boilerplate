@@ -152,7 +152,7 @@ func Test_gateFindings(t *testing.T) {
 	decl := checksdecl.Decl{Checks: []checksdecl.Check{declCheck("a", "a.yaml", checksdecl.ScopeTree, true), declCheck("b", "b.yaml", checksdecl.ScopeChange, true)}}
 	valid := func() []Source {
 		return []Source{
-			{File: "wf/pr-gate.yaml", Source: pollGateSrc},
+			{File: "wf/ci-gate.yaml", Source: pollGateSrc},
 			{File: "wf/line-verify.yaml", Source: lineVerifySrc},
 			{File: "wf/a.yaml", Source: withTriggers(decl, adminOnly, "a.yaml", "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n")},
 			{File: "wf/b.yaml", Source: withTriggers(decl, adminOnly, "b.yaml", "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    permissions:\n      contents: read\n")},
@@ -246,8 +246,8 @@ func Test_gateFindings(t *testing.T) {
 		got := gateFindings(in, srcs)
 		msgs := messages(got)
 		assert.Contains(t, msgs, "workflow を解釈できません")
-		assert.NotContains(t, msgs, "pr-gate.yaml がありません")
-		// 読めない pr-gate.yaml の job は数えられないので、gate の報告 job が0件として現れる。
+		assert.NotContains(t, msgs, "ci-gate.yaml がありません")
+		// 読めない ci-gate.yaml の job は数えられないので、gate の報告 job が0件として現れる。
 		assert.Contains(t, msgs, "required context `ci-gate` を報告する job は 1 件必要です（実際: 0）")
 	})
 
@@ -255,13 +255,13 @@ func Test_gateFindings(t *testing.T) {
 		t.Parallel()
 		got := gateFindings(in, valid()[2:])
 		msgs := messages(got)
-		assert.Contains(t, msgs, "pr-gate.yaml がありません")
+		assert.Contains(t, msgs, "ci-gate.yaml がありません")
 		assert.Contains(t, msgs, "line-verify.yaml がありません")
 		files := map[string]bool{}
 		for _, f := range got {
 			files[f.File] = true
 		}
-		assert.True(t, files[filepath.Join("wf", prGateFile)])
+		assert.True(t, files[filepath.Join("wf", ciGateFile)])
 		assert.True(t, files[filepath.Join("wf", lineVerifyFile)])
 	})
 
@@ -395,7 +395,7 @@ func Test_gateFindings(t *testing.T) {
 		srcs[0].Source = replaced(t, ", edited]", "]")
 		got := gateFindings(in, srcs)
 		require.Len(t, got, 1, messages(got))
-		assert.Equal(t, "wf/pr-gate.yaml", got[0].File)
+		assert.Equal(t, "wf/ci-gate.yaml", got[0].File)
 		assert.Contains(t, got[0].Message, "（無いもの: edited）")
 	})
 
@@ -416,7 +416,7 @@ func Test_gateFindings(t *testing.T) {
 		srcs[0].Source = replaced(t, "      - name: Judge\n", "      - run: make go-test\n      - name: Judge\n")
 		got := gateFindings(in, srcs)
 		require.NotEmpty(t, got)
-		assert.Equal(t, "wf/pr-gate.yaml", got[0].File)
+		assert.Equal(t, "wf/ci-gate.yaml", got[0].File)
 	})
 
 	t.Run("呼ばれる workflow がすべて解釈できなければ、それぞれを違反にする", func(t *testing.T) {
@@ -1385,7 +1385,7 @@ func Test_callerTarget(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, scheduledVerifyFile, got.File)
 	assert.Nil(t, callerTarget("other.yaml"))
-	assert.Nil(t, callerTarget(prGateFile), "gate は検査を呼ばない")
+	assert.Nil(t, callerTarget(ciGateFile), "gate は検査を呼ばない")
 	assert.Nil(t, callerTarget(lineVerifyFile), "線の検証は検査を呼ばず、run を問い合わせる")
 }
 
@@ -1394,7 +1394,7 @@ func Test_typesFindings(t *testing.T) {
 
 	find := func(t *testing.T, on string) []lintreport.Finding {
 		t.Helper()
-		return typesFindings(parsed(t, "wf/"+prGateFile, on+"jobs:\n  ci-gate:\n    runs-on: x\n"), baseTypes)
+		return typesFindings(parsed(t, "wf/"+ciGateFile, on+"jobs:\n  ci-gate:\n    runs-on: x\n"), baseTypes)
 	}
 
 	for name, on := range map[string]string{
@@ -1425,9 +1425,9 @@ func Test_typesFindings(t *testing.T) {
 			t.Parallel()
 			got := find(t, c.on)
 			require.Len(t, got, 1)
-			assert.Equal(t, "wf/"+prGateFile, got[0].File)
+			assert.Equal(t, "wf/"+ciGateFile, got[0].File)
 			assert.Equal(t, c.line, got[0].Line)
-			assert.Contains(t, got[0].Message, "pr-gate.yaml の Pull Request のトリガーの types は opened, synchronize, reopened, edited を含めます")
+			assert.Contains(t, got[0].Message, "ci-gate.yaml の Pull Request のトリガーの types は opened, synchronize, reopened, edited を含めます")
 			assert.Contains(t, got[0].Message, c.want)
 		})
 	}
@@ -1986,7 +1986,7 @@ func Test_collisionFindings(t *testing.T) {
 
 	t.Run("ci-gate と line-gate がそれぞれの workflow に在り、call-* が context と重ならなければ違反0件", func(t *testing.T) {
 		t.Parallel()
-		docs := []wfDoc{jobs(t, "wf/"+prGateFile, "ci-gate"), jobs(t, "wf/"+lineVerifyFile, "line-gate"), jobs(t, "wf/"+scheduledVerifyFile, "call-a")}
+		docs := []wfDoc{jobs(t, "wf/"+ciGateFile, "ci-gate"), jobs(t, "wf/"+lineVerifyFile, "line-gate"), jobs(t, "wf/"+scheduledVerifyFile, "call-a")}
 		assert.Empty(t, collisionFindings(docs, contexts))
 	})
 
@@ -1994,8 +1994,8 @@ func Test_collisionFindings(t *testing.T) {
 		doc  func(t *testing.T) wfDoc
 		want string
 	}{
-		"ci-gate が pr-gate.yaml の外にある":       {func(t *testing.T) wfDoc { return jobs(t, "wf/ci.yaml", "ci-gate") }, "`ci-gate` は pr-gate.yaml の外に置けません"},
-		"line-gate が line-verify.yaml の外にある": {func(t *testing.T) wfDoc { return jobs(t, "wf/"+prGateFile, "line-gate") }, "`line-gate` は line-verify.yaml の外に置けません"},
+		"ci-gate が ci-gate.yaml の外にある":       {func(t *testing.T) wfDoc { return jobs(t, "wf/ci.yaml", "ci-gate") }, "`ci-gate` は ci-gate.yaml の外に置けません"},
+		"line-gate が line-verify.yaml の外にある": {func(t *testing.T) wfDoc { return jobs(t, "wf/"+ciGateFile, "line-gate") }, "`line-gate` は line-verify.yaml の外に置けません"},
 		"call-* が context と同じ名前":             {func(t *testing.T) wfDoc { return jobs(t, "wf/ci.yaml", "call-x") }, "`call-x` が ruleset の required context と同じ名前です"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {

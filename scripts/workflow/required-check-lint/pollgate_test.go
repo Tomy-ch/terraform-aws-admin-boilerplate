@@ -15,7 +15,7 @@ const pollGateSrc = "on:\n" +
 	"  pull_request:\n" +
 	"    types: [opened, synchronize, reopened, edited]\n" +
 	"concurrency:\n" +
-	"  group: pr-gate-${{ github.ref }}\n" +
+	"  group: ci-gate-${{ github.ref }}\n" +
 	"  cancel-in-progress: true\n" +
 	"jobs:\n" +
 	"  ci-gate:\n" +
@@ -78,7 +78,7 @@ const lineVerifySrc = "on:\n" +
 
 func pollMessages(t *testing.T, src string) string {
 	t.Helper()
-	return messages(pollWorkflowFindings(parsed(t, "wf/pr-gate.yaml", src), gatePoll, gomodules.Download{}))
+	return messages(pollWorkflowFindings(parsed(t, "wf/ci-gate.yaml", src), gatePoll, gomodules.Download{}))
 }
 
 // replaced は、pollGateSrc の from を to に1度だけ替えます。from が無ければ落とす。
@@ -94,7 +94,7 @@ func Test_pollGateFindings(t *testing.T) {
 	in := gateInput{checksPath: "checks.json", workflowsDir: "wf"}
 	find := func(t *testing.T, src string) []lintreport.Finding {
 		t.Helper()
-		return pollGateFindings(in, map[string]wfDoc{prGateFile: parsed(t, "wf/pr-gate.yaml", src)}, nil)
+		return pollGateFindings(in, map[string]wfDoc{ciGateFile: parsed(t, "wf/ci-gate.yaml", src)}, nil)
 	}
 
 	t.Run("決めた形なら違反は無い", func(t *testing.T) {
@@ -106,13 +106,13 @@ func Test_pollGateFindings(t *testing.T) {
 		t.Parallel()
 		got := pollGateFindings(in, map[string]wfDoc{}, nil)
 		require.Len(t, got, 1)
-		assert.Equal(t, "wf/pr-gate.yaml", got[0].File)
-		assert.Contains(t, got[0].Message, "pr-gate.yaml がありません")
+		assert.Equal(t, "wf/ci-gate.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "ci-gate.yaml がありません")
 	})
 
 	t.Run("解釈できなかった workflow は、無いとは報告しない", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, pollGateFindings(in, map[string]wfDoc{}, map[string]bool{prGateFile: true}))
+		assert.Empty(t, pollGateFindings(in, map[string]wfDoc{}, map[string]bool{ciGateFile: true}))
 	})
 
 	t.Run("types が edited を欠けば違反", func(t *testing.T) {
@@ -192,7 +192,7 @@ func Test_pollWorkflowFindings(t *testing.T) {
 
 	t.Run("決めた形なら違反は無い", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, pollWorkflowFindings(parsed(t, "wf/pr-gate.yaml", pollGateSrc), gatePoll, gomodules.Download{}))
+		assert.Empty(t, pollWorkflowFindings(parsed(t, "wf/ci-gate.yaml", pollGateSrc), gatePoll, gomodules.Download{}))
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
@@ -210,12 +210,12 @@ func Test_pollWorkflowFindings(t *testing.T) {
 
 func Test_pollConcurrencyFindings(t *testing.T) {
 	t.Parallel()
-	const want = "concurrency は `group: pr-gate-${{ github.ref }}` と `cancel-in-progress: true` だけにします"
+	const want = "concurrency は `group: ci-gate-${{ github.ref }}` と `cancel-in-progress: true` だけにします"
 
 	for name, c := range map[string]struct{ from, to string }{
-		"group が Pull Request を分けない": {"pr-gate-${{ github.ref }}", "pr-gate"},
+		"group が Pull Request を分けない": {"ci-gate-${{ github.ref }}", "ci-gate"},
 		"取り消さない":                     {"cancel-in-progress: true", "cancel-in-progress: false"},
-		"concurrency が無い":            {"concurrency:\n  group: pr-gate-${{ github.ref }}\n  cancel-in-progress: true\n", ""},
+		"concurrency が無い":            {"concurrency:\n  group: ci-gate-${{ github.ref }}\n  cancel-in-progress: true\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -284,7 +284,7 @@ func Test_pollStepsFindings(t *testing.T) {
 	} {
 		t.Run(name+"は違反", func(t *testing.T) {
 			t.Parallel()
-			d := parsed(t, "wf/pr-gate.yaml", pollGateSrc)
+			d := parsed(t, "wf/ci-gate.yaml", pollGateSrc)
 			_, steps := d.jobs[0].get("steps")
 			steps.Content[c.at] = yamlNode(t, c.step)
 			got := pollWorkflowFindings(d, gatePoll, gomodules.Download{})

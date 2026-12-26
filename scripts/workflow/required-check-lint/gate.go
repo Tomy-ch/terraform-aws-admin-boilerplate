@@ -24,7 +24,7 @@ import (
 
 // gate・線の検証・手動の検証の workflow の形（ADR-0603 決定17・19・37・38）。
 const (
-	prGateFile          = "pr-gate.yaml"
+	ciGateFile          = "ci-gate.yaml"
 	lineVerifyFile      = "line-verify.yaml"
 	scheduledVerifyFile = "scheduled-verify.yaml"
 	gateJob             = "ci-gate"
@@ -1285,8 +1285,8 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 		for _, j := range d.jobs {
 			var msg string
 			switch {
-			case j.id == gateJob && base != prGateFile:
-				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", gateJob, prGateFile)
+			case j.id == gateJob && base != ciGateFile:
+				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", gateJob, ciGateFile)
 			case j.id == lineGateJob && base != lineVerifyFile:
 				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", lineGateJob, lineVerifyFile)
 			case strings.HasPrefix(j.id, checksdecl.CallerPrefix) && contexts[j.id]:
