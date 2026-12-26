@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -336,7 +337,7 @@ func Test_run(t *testing.T) {
 			})
 		}
 
-		// 番兵の原因になった違反と、もう片方の環境の違反を、番兵で打ち切る前に出す。
+		// 打ち切りの原因になった違反と、その前に見つけた違反を、エラーで打ち切る前に出す。
 		hidden := map[string]struct {
 			mutate  func(map[string]string)
 			want    error
@@ -357,9 +358,36 @@ func Test_run(t *testing.T) {
 				want:    errNoReference,
 				wantOut: "  .codex/agents/reviewer.toml の developer_instructions\n    :1  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
 			},
+			"Codex の側の文書に参照が無く、Claude Code の側の文書に誤った target が在る": {
+				mutate: func(f map[string]string) {
+					f[".claude/skills/commit/SKILL.md"] = "`make no-such`\n"
+					f[".codex/skills/commit/SKILL.md"] = "---\nname: commit\ndescription: 説明\n---\n散文だけ\n"
+				},
+				want:    errNoReference,
+				wantOut: "  .claude/skills/commit/SKILL.md\n    :1  存在しない make ターゲットを参照しています: `make no-such`",
+			},
+			"Codex の役の片方がキーを欠き、もう片方が TOML として読めない": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+					f[".codex/agents/solo.toml"] = "name = \n"
+				},
+				want:    errInvalidTOML,
+				wantOut: "  .codex/agents/reviewer.toml\n    :0  エージェントの宣言に `developer_instructions` がありません",
+			},
+			"先の文書と同じ文書の先の行に誤った target が在り、名指す見出しの文書が読めない": {
+				mutate: func(f map[string]string) {
+					f[".claude/skills/commit/SKILL.md"] = "`make no-such`\n"
+					f[".claude/skills/commit/references/a.md"] = "`make no-other`\n`references/b.md` の `## 無い`\n"
+					f[".claude/skills/commit/references/b.md/.keep"] = ""
+				},
+				want: syscall.EISDIR,
+				wantOut: "  .claude/skills/commit/SKILL.md\n    :1  存在しない make ターゲットを参照しています: `make no-such`\n\n" +
+					"  .claude/skills/commit/references/a.md\n    :1  存在しない make ターゲットを参照しています: `make no-other`",
+			},
 		}
 		for name, tt := range hidden {
-			t.Run(name+"なら、番兵で返す前に違反を出す", func(t *testing.T) {
+			t.Run(name+"なら、エラーで返す前に違反を出す", func(t *testing.T) {
 				t.Parallel()
 				files := soundRepo()
 				tt.mutate(files)
@@ -369,6 +397,21 @@ func Test_run(t *testing.T) {
 				assert.Contains(t, out.String(), tt.wantOut)
 			})
 		}
+
+		t.Run("Codex のスキルの宣言が読めなければ、先に見つけたスキルの違反を出してからエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "root は読み取りの権限を落としても読めてしまう")
+			files := soundRepo()
+			files[".codex/skills/commit/"+codexSkillMeta] = ""
+			files[".claude/skills/solo/SKILL.md"] = "`/commit`\n"
+			files[".codex/skills/solo/SKILL.md"] = "---\nname: solo\ndescription: 説明\n---\n"
+			root := fixture(t, files)
+			require.NoError(t, os.Chmod(filepath.Join(root, ".codex", "skills", "solo", "SKILL.md"), 0o000))
+			var out bytes.Buffer
+			require.ErrorIs(t, run([]string{"-root", root}, &out, nil), fs.ErrPermission)
+			assert.Contains(t, out.String(), "検査はこの後のエラーで打ち切りました")
+			assert.Contains(t, out.String(), "`interface` が mapping ではありません")
+		})
 
 		t.Run("例外の表の理由が空ならエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -595,7 +638,7 @@ func Test_checkTree(t *testing.T) {
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 
-		t.Run("文書が読めなければエラーを返す", func(t *testing.T) {
+		t.Run("SKILL.md が読めなければ、節の読み取りでエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			testenv.RequireNonRoot(t, "root は読み取りの権限を落としても読めてしまう")
 			root := fixture(t, map[string]string{".codex/skills/commit/SKILL.md": "`$commit`\n"})
@@ -606,17 +649,19 @@ func Test_checkTree(t *testing.T) {
 		})
 
 		// SKILL.md は節の読み取りが先に開くので、文書の読み取りの失敗はほかの文書で確かめる。
-		t.Run("SKILL.md のほかの文書が読めなければ、飛ばさずにパスを添えてエラーを返す", func(t *testing.T) {
+		t.Run("SKILL.md のほかの文書が読めなければ、先の文書の違反と、パスを添えたエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{
 				".claude/skills/commit/SKILL.md":        "`/commit`\n",
-				".claude/skills/commit/references/a.md": "`/commit`\n",
+				".claude/skills/commit/references/a.md": "`make no-such`\n",
 			})
 			link := filepath.Join(root, ".claude", "skills", "commit", "references", "broken.md")
 			require.NoError(t, os.Symlink(filepath.Join(root, "無い.md"), link))
-			_, _, _, err := checkTree(root, claudeTree, skills, map[string]bool{}, targets)
+			findings, _, _, err := checkTree(root, claudeTree, skills, map[string]bool{}, targets)
 			require.ErrorIs(t, err, fs.ErrNotExist)
-			assert.ErrorContains(t, err, "broken.md")
+			require.ErrorContains(t, err, "broken.md")
+			require.Len(t, findings, 1)
+			assert.Equal(t, ".claude/skills/commit/references/a.md", findings[0].File)
 		})
 	})
 }
