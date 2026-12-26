@@ -180,14 +180,14 @@ In addition, the AWS Provider schema changes with the version. Guessing an argum
 
 ### Required runs on change
 
-28. After changing Terraform code, run at least the following.
+28. A change to Terraform code passes at least the following before it is merged. CI runs them on the Pull Request (decision 26). A local run does not replace them.
 
     - `terraform fmt`
     - `terraform validate`
     - TFLint
     - `terraform test`
 
-    When security / policy tools are wired, run them too.
+    When security / policy tools are wired, the change passes them too.
 
 29. When changing an existing resource, first add or update the test layer (Unit / Contract / Policy) that corresponds to the kind of change.
 30. Do not create resources in real AWS for what a Unit Test can confirm. The order of priority is mock → plan → real provider → real AWS.
@@ -255,7 +255,7 @@ Suppressions gather in one place, and the number of findings is also minimal. Ho
 - Static Analysis: the job of each tool of decision 6 is declared as a required context
 - Static Analysis: no recipe / hook definition contains `<manager> exec` (decision 20)
 - Static Analysis: the cooldown of each ecosystem in `.github/dependabot.yml` is not below the resolution window applied when taking in that ecosystem (decision 17)
-- Review: the results of the runs of decision 28 are recorded in the Pull Request
+- Review: the Pull Request shows the CI results of decision 28, and its body does not report a check that was not run as passed
 - Review: a Pull Request that removes a check or loosens a threshold comes with a change to this ADR (decision 14)
 
 ## Consequences
