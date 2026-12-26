@@ -52,7 +52,7 @@ var categories = map[string]category{
 	"toolchain-input": {cmds: []string{"mise"}, substrs: []string{"mise.toml", "mise.lock", "docker/tools/", "Dockerfile", "docker-compose.yaml"}},
 	"terminal":        {stdin: true, imports: []string{"golang.org/x/term"}},
 	"lockfile":        {cmds: []string{"pnpm", "uv"}},
-	"host-state":      {cmds: []string{"sysctl"}, substrs: []string{"/proc/loadavg"}, imports: []string{"scripts/lib/closedloop"}},
+	"host-state":      {imports: []string{"scripts/lib/closedloop"}},
 	agentHook:         {hook: true},
 	"ci-runner":       {ci: true},
 }

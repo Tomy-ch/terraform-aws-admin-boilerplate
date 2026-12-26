@@ -104,10 +104,15 @@ func Test_facts_has(t *testing.T) {
 	})
 	t.Run("字面は部分で、import は / で終わるものだけ下の package に当たる", func(t *testing.T) {
 		t.Parallel()
-		assert.True(t, facts{substrs: []string{"read /proc/loadavg now"}}.has(categories["host-state"]))
+		assert.True(t, facts{substrs: []string{"https://api.github.com/x"}}.has(categories["github"]))
 		assert.True(t, facts{imports: []string{"github.com/aws/aws-sdk-go-v2/service/sts"}}.has(categories["aws"]))
 		assert.True(t, facts{imports: []string{"scripts/lib/closedloop"}}.has(categories["host-state"]))
 		assert.False(t, facts{imports: []string{"scripts/lib/closedloopx"}}.has(categories["host-state"]))
+	})
+	t.Run("host-state はホストの負荷の読み取りでは当たらない", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, facts{callArgs: []string{"sysctl"}}.has(categories["host-state"]))
+		assert.False(t, facts{substrs: []string{"read /proc/loadavg now"}}.has(categories["host-state"]))
 	})
 	t.Run("terminal は os.Stdin で、字面の docker では当たらない", func(t *testing.T) {
 		t.Parallel()
