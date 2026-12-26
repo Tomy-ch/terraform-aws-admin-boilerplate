@@ -51,7 +51,7 @@
   値になる target（`make base-branch` など）は素で呼ぶ。
 - `/cluster-worker` §6 が手元に残す検査は、host で走らせる。docker 経由のものは CI に任せる。
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
-- commit で hook を走らせる。merge commit も含めて、どの commit にも `--no-verify` を付けない。
+- commit で hook を走らせる（`RUNNER_MODE=host git commit`）。merge commit も含めて、どの commit にも `--no-verify` を付けない。
 - push の hook は、push のたびに手元で走らせる。CI に任せない。push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
   違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
 - 取り消された sibling の run の規則が当たるのは、CI Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
@@ -78,8 +78,8 @@
 
 ## レビュー
 
-- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。応答の commit は、再レビューまで済ませて
-  1回の push にまとめる。push のたびに CI がもう1回走るからである。
+- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。応答の commit は、push の前に
+  `--no-comment` で再レビューし、1回の push にまとめる。push のたびに CI がもう1回走るからである。
 - Codex の手順は `.claude/skills/impl-review/references/codex-reviewer.md` と
   `.claude/skills/impl-review/references/codex-run.md` にある。モデルの推奨は後者の §2 にある。
 - 変更を `高` にする境界は、アカウントとユースケースである。

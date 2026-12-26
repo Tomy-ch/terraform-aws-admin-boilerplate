@@ -98,6 +98,7 @@ Write so that the CI ones pass the first time:
   confirm.
 - Even when you change only Terraform, Go tests in `scripts/` may read the Terraform source directly and check its shape
   (`scripts/aws/tf-local` and others). Find the `*_test.go` naming the changed area with `rg -l` and read what shape it expects.
+  CI's Go Test does not start for every Terraform path: when it did not run on your head, run just that test locally.
 - Parallel subtests that create worktrees in one git repository can fail only with CI's newer git because the
   administrative names collide. Give each subtest its own repository.
 - If you make "cannot connect" with a closed httptest port, another parallel server can pick up that port. Use
@@ -167,7 +168,8 @@ Write so that the CI ones pass the first time:
   `module { source = … }`, which root validate does not catch. Sweep them with
   `rg -l 'usecases/<usecase>"' -g '*.tftest.hcl'`.
 - When you add an input to a module inside a usecase, also fix that module's own `tests/`. Sweep the ancestors' `tests/`
-  with `fd -t d '^tests$' usecases/<usecase>`, and confirm in CI's log that those directories ran.
+  with `fd -t d '^tests$' usecases/<usecase>`, confirm in CI's log that those directories ran, and
+  name them in the report.
 - When you add a Terraform file, confirm in CI that all four Security tools read it (Checkov, KICS, Trivy
   and semgrep of ADR-0501 decision 6). semgrep's rules come from the commit pinned by `.makefiles/security/semgrep.mk`.
 - checkov also parses `*.tftest.hcl`, and fails with "Parsing errors" (zero findings) on multi-line expressions,

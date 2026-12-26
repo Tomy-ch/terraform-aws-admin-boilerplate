@@ -51,7 +51,7 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
   targets whose output is itself the value (`make base-branch` and the like) bare.
 - What `/cluster-worker` §6 still lets you run locally runs on the host. Leave anything run through docker to CI.
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
-- Commits run the hooks. Do not put `--no-verify` on any commit, merge commits included.
+- Commits run the hooks: `RUNNER_MODE=host git commit`. Do not put `--no-verify` on any commit, merge commits included.
 - The push hooks run locally on every push; they are not left to CI. Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
   misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
@@ -78,7 +78,7 @@ None of the rules in `.claude/skills/cluster-bootstrap/references/stricter-rules
 
 ## Reviews
 
-- Open the draft PR first. Run both reviews once its CI is green, on that head. Put the response commits, already re-reviewed,
+- Open the draft PR first. Run both reviews once its CI is green, on that head. Re-review the response commits before the push, with `--no-comment`, and put them
   into one push: each push runs CI again.
 - The procedure for Codex is in `.claude/skills/impl-review/references/codex-reviewer.md` and
   `.claude/skills/impl-review/references/codex-run.md`. The model recommendation is in §2 of the latter.

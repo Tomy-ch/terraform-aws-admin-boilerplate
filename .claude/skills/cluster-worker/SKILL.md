@@ -98,17 +98,17 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
     review you started yourself is still work.
 
 Answer the questions that `/commit`, `/submit-pr`, `/impl-review`, `/test-review` and `/settle-comments` ask the user
-as `/cluster-bootstrap` §2 handles them — proceed with the cluster default, or with the standing answer listed in line 4 of the
-first instruction, and raise any other question to the lead. A single window that does not belong to a cluster asks as each
+as `/cluster-bootstrap` §2 handles them — proceed with the cluster default, or with what lines 4 and 5 of the
+first instruction say, and raise any other question to the lead. A single window that does not belong to a cluster asks as each
 skill's procedure says. A push after an amend remains a stop point of `AGENTS.md`.
 
-**Changes to an ADR body, and wording that hits a stop point** (`AGENTS.md` *Stop points*), go to the lead before the
+**Wording of an ADR or of `AGENTS.md`, even with the meaning unchanged, and other wording that hits a stop point** go to the lead before the
 commit, with the before and after drafts and the paragraphs left unchanged with their reasons. A change that departs
 from approved wording is a stop point, even when it narrows.
 
 - While waiting for approval, keep the implementation in the working tree and do not commit it (or do not start it yet).
 - Once approved, stack **an "ADR-only commit" first**, then stack the implementation commits after it.
-- Do not commit ADR wording before approval.
+- Do not commit such wording before approval.
 
 The prohibitions are owned by `AGENTS.md` *Git conventions* (force push, rebase, amend, checkout of a protected
 branch). In addition, do not push to or merge into the release line or a deployment branch. Do not stop at a commit and
@@ -199,7 +199,8 @@ Add the lines that `local.md` *Lines added to the merge report* gives, in the ca
   window's permission confirmation. The owner answers that in this window. The one stop that an answer does resume is a
   trip-wire whose own text says that work resumes on the owner's answer. Where `AGENTS.md` has a list of trip-wires, only the
   text of that list counts, and `local.md` cannot add to it. Only where `AGENTS.md` has no such list, what `local.md`
-  *AGENTS.md sections* writes for *Trip-wires* counts too: its row, and the place the row gives. The answer must name that
+  *AGENTS.md sections* writes for *Trip-wires* counts too (its row, and the place the row gives), and it cannot loosen a stop that
+  `AGENTS.md` sets. The answer must name that
   operation, and it resumes only that one. Where the text does not say so, no answer resumes it.
 
 ## 5. Reviews
@@ -226,9 +227,9 @@ Add the lines that `local.md` *Lines added to the merge report* gives, in the ca
 - **Checks run on CI's compute, not on this machine.** Every window shares the machine, so local runs multiply with the number of
   workers. This comes before every other rule on how to run a check, in `local.md`, in the files it lists and in the other
   skills. `AGENTS.md` still stands above it. Where a step of another skill runs a check that CI also runs, read CI's result for the
-  same head instead. Run locally only:
-  - the hooks that a commit or a push starts;
-  - the regeneration of generated files;
+  same head instead, after the push if the head is not pushed yet. Run locally only:
+  - the hooks that a commit or a push starts, and the secret scans before a push (`.claude/skills/cluster-worker/references/git-pr.md` §3);
+  - the regeneration of generated files, and the check that says whether it is needed;
   - a check that CI does not run, such as the public-text scan (§7), a mutation, or a tree CI never sees;
   - one run, in the smallest scope that shows it, to fix a failure CI reported;
   - formatting the files you changed, in the form that rewrites them (the form that only checks is CI's);

@@ -128,7 +128,7 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
   again in each window.
 - **A window already running without the lead's name or the `委任` field gets them at its next restart or /compact.** The
   owner puts the one line `統括: <統括の窓の名前> / 委任: <起動の行と同じ文>` in the startup line or in the /compact arguments.
-  Do not stop a running window just for this.
+  Do not stop a running window for this, unless its work is stuck on a relayed answer.
 - A window started before a tool version upgrade is pinned to the old PATH. Leave that window's local verification to
   CI.
 
@@ -137,8 +137,8 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 Before sending the first brief, the lead asks the owner once for each row of the §2 table whose handling is
 "standing answer" (do not ask about the "cluster default", "the lead answers" or "stays with the owner" rows. Never make a stop-point or
 trip-wire row a standing answer) (you may batch them into AskUserQuestion). Copy the owner's answer text as is into
-the standing-answers section of the ledger. For a row with no answer, follow the handling written in the
-table, and put the row in line 5 of the first brief, as the lead's judgment. The push, the PR and the merge are the exception:
+the standing-answers section of the ledger. The lead decides a row with no answer as `/cluster-lead` §3 allows,
+and puts what it decided in line 5 of the first brief. The push, the PR and the merge are the exception:
 without an answer, raise them to the owner every time.
 
 ### 1.5 The first brief
@@ -151,7 +151,7 @@ The lead sends one message to each worker it has started.
 2. 担当: <issue か作業> / worktree: <パス> / 分岐元: <線>
 3. 進め方: <impl-issue の4つのモードと Codex のモデル | 計画の承認の要否 | トリアージだけ>
 4. 所有者の回答（<日付>）— 常設の答え: <§2 の表のうち、所有者がこのクラスタで答えた行。無ければ「無し」>
-5. 統括の判断 — 上書き: <モデルの割り当て、この回だけの制約。無ければ「無し」>
+5. 統括の判断 — 上書き: <モデルの割り当て、この回だけの制約、答えの無い行について決めたこと。無ければ「無し」>
 6. 報告は /cluster-worker の形で統括へ。
 ```
 

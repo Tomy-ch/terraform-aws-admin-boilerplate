@@ -93,6 +93,7 @@ CI のものが1回で通るように書く。
   変更を cache の鍵に入れず `(cached)` を返すことがある。実物を変えて確かめるときは `-count=1`。
 - Terraform だけを変えても、`scripts/` の Go のテストが Terraform のソースを直に読んで形を検査していることがある
   （`scripts/aws/tf-local` など）。変えた領域を名指す `*_test.go` を `rg -l` で探し、どんな形を求めているかを読む。
+  CI の Go Test は、すべての Terraform のパスで起動するわけではない。自分の head で走っていなければ、そのテストだけを手元で走らせる。
 - 並列のサブテストが1つの git リポジトリで worktree を作ると、CI の新しい git でだけ管理名が重なって落ちることが
   ある。サブテストごとにリポジトリを分ける。
 - 閉じた httptest のポートで「つながらない」を作ると、並列の別の server がそのポートを拾うことがある。宛先は
@@ -150,7 +151,7 @@ CI のものが1回で通るように書く。
 - 必須の入力を足したら、**呼び手のテストまで**直す。env の tests が usecase を `module { source = … }` で直接
   呼ぶ形があり、root の validate では捕まらない。`rg -l 'usecases/<usecase>"' -g '*.tftest.hcl'` で洗う。
 - usecase の内部の module に入力を足したら、その module 自身の `tests/` も直す。祖先の `tests/` を
-  `fd -t d '^tests$' usecases/<usecase>` で洗い、その directory が走ったことを CI のログで確かめる。
+  `fd -t d '^tests$' usecases/<usecase>` で洗い、その directory が走ったことを CI のログで確かめて、報告に名指す。
 - Terraform のファイルを足したら、Security の道具が4つともそれを読んだことを CI で確かめる（ADR-0501 決定6 の
   Checkov・KICS・Trivy・semgrep）。semgrep の規則は `.makefiles/security/semgrep.mk` が固定した commit から取る。
 - checkov は `*.tftest.hcl` も解釈し、`error_message` の補間の中の複数行の式・入れ子の補間・`format` の `%` で

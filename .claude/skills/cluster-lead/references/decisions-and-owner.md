@@ -29,12 +29,13 @@ recording them. `local.md` is `.claude/skills/cluster-bootstrap/references/local
   adds goes under `統括の判断` (`/cluster-worker` §4 owns both headings).
 - **For ADR wording, show it before and after, and always include an option to choose "see the full text first".**
 - When a change needs the owner's approval, ask in one question for the wording and for the merge once CI is green. The answer
-  covers only the wording that was shown.
+  covers the wording that was shown and the merge of a PR that carries it, and nothing else. When the stricter rule *Merge* is on, its §2 still asks for the merge.
 - When the owner answers conditionally ("X if there is no problem"), confirm that no problem matching the condition
   exists before proceeding. If one does, the answer no longer covers the operation: do not proceed, in that form or in
   another. Ask the owner again, with what broke the condition and the options that remain. Only what the answer itself says
   to do in that case needs no new question. While the owner is away, hold it (§4).
-- When the answer is "No preference" or empty, do not read it as delegation. Ask the same question again on its own,
+- When the answer to a question that is the owner's to decide is "No preference" or empty, do not read it as delegation. It stays open:
+  at the next time the dialog rule above allows, ask it on its own,
   with the recommendation and each option's cost on one line each. Until an answer comes, do not tell the worker it is
   decided.
 - Before recommending a deviation (a configuration that departs from the official recommendation), **the lead opens
@@ -117,7 +118,7 @@ another model's recommendation; **always wait for the owner to return**.
 
 - Changing the wording of an ADR or of `AGENTS.md`, even with the meaning unchanged
 - Resolving a disagreement between two sources that claim authority
-- The other stop points and trip-wires (`AGENTS.md` *Where you may stop*), and its *Protected documents*
+- The other stop points and trip-wires (`AGENTS.md` *Where you may stop*), its *Protected documents*, and whatever else `/cluster-lead` §3 sends to the owner
 
 The procedure is as follows.
 
@@ -127,7 +128,7 @@ The procedure is as follows.
    weak, or the official documents disagree, give the material to another company's model (Codex; the procedure is
    in `local.md` *Reviews*), have it produce a recommendation, and use that as material
    for the judgment. Codex cannot open external pages, so give it the official source text the lead opened and copied.
-   Read facts in the tree yourself, not in a worker's summary, or confirm them with a verifier.
+   Before deciding, open the source text in the tree yourself; neither a worker's summary nor a verifier replaces that.
 3. Examples of what the proxy may decide: a plan's premises, choices within implementation scope (those that change no
    ADR wording, public contract, safe-side setting or cost-bearing setting), the **order** of merges and promotions.
    Deciding the order is

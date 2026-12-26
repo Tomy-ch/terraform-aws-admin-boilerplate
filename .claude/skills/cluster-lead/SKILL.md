@@ -106,7 +106,7 @@ PR body. When `AGENTS.md` has no such list, follow the top of `/cluster-bootstra
   under the owner's heading would pass a human gate.
 - **The lead decides a question with no answer** (a `/cluster-bootstrap` §2 row left unanswered, or no row) **only when
   neither `AGENTS.md` nor `local.md` leaves it to a human, in a list or in prose.** Record it and show it in the next reply.
-  It still goes to the owner if 1.4 or a row keeps it there, or it weakens the safe side, adds a cost or cannot be undone.
+  It still goes to the owner if `/cluster-bootstrap` 1.4 or a row keeps it there, or it weakens the safe side, adds a cost or cannot be undone.
 - **ADR and `AGENTS.md` wording, even with the meaning unchanged**, comes from the worker before commit
   (`/cluster-worker` §2). The lead raises it to the owner and waits for approval.
 - What `local.md` *Owner's manual steps* leaves to the owner is arranged as the owner's manual steps.

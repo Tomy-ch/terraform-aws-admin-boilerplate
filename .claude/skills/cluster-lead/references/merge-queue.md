@@ -42,9 +42,9 @@ gh pr checks <PR> --json name,state,link
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.
 - **A PR opened by automation (Dependabot and the like) has no worker to write those records.** The lead reads the whole
   diff at its head and writes the record as a comment on the PR headed `省略と見積もり`: the head SHA, what changed, what was
-  checked, the two skipped skills, the reason and the expected return. The automation can rewrite the body, so the record
-  does not live there. Where `AGENTS.md` requires the record in the body, add one line to the body that points to the comment,
-  and before the merge check that the line is still there. The comment stands in for the review records only when all of
+  checked, each skipped skill, the reason and the expected return. The automation can rewrite the body, so the comment is
+  the copy that lasts. Where `AGENTS.md` requires the record in the body, write it there too, and before the merge check that it is
+  still there. When the stricter rule *Choice of reviews* is on, its §3 applies here too. The comment stands in for the review records only when all of
   these hold; the other items of this section apply unchanged.
   - The PR and every commit on it come from the automation. The command prints `true` and the login of each commit's author.
     A commit that anyone else added goes through both reviews first.
@@ -107,6 +107,8 @@ locally and find what breaks in combination before merging.
 
 ### 2.3 Merge one after another
 
+- **Before each merge, read the line's own verification, where it has one.** While it is red, merge only its fix: a red line stops
+  the promotion and hides what the next merge breaks.
 - Merge one after another without re-taking-in, as long as the ruleset does not require an up-to-date branch (`local.md`
   *Names*). Wait for PRs whose CI has not
   finished; skip PRs that fail or conflict, and return them to the worker. A conflict is
@@ -167,8 +169,6 @@ locally and find what breaks in combination before merging.
   commit body, reopen it and comment.
 - Check the signal ledger, and answer the worker who handed the PR over with `merge 済` as soon as it is merged: the worker
   stamps the merge time on that answer. Tell it the result of a promotion separately.
-- **Read the line's own verification, where it has one.** While it is red, merge only its fix: a red line stops the promotion and
-  hides what the next merge breaks.
 
 ## 4. Waiting mechanisms
 
