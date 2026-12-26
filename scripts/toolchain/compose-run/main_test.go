@@ -107,27 +107,15 @@ func (f *fakeDocker) tool(ctx context.Context, _ string, env []string, step stri
 	case stepPlatform:
 		return sh(cmp.Or(f.platform, "echo linux/arm64"))
 	case stepInspect:
-		if f.inspect != "" {
-			return sh(f.inspect)
-		}
 		key, ok := f.images[operands[0]]
 		if !ok {
-			return sh(`echo "Error response from daemon: No such image: $1" >&2; exit 1`, operands[0])
+			return sh(cmp.Or(f.inspect, `echo "Error response from daemon: No such image: $1" >&2; exit 1`), operands[0])
 		}
-		return sh(`printf 'linux/arm64 {"tool-image.key":"%s"}\n' "$1"`, key)
+		return sh(cmp.Or(f.inspect, `printf 'linux/arm64 {"tool-image.key":"%s"}\n' "$1"`), key)
 	case stepBuild:
 		f.args = operands
 		if (f.build == "" && !f.lose) || f.appear {
-			var tag, key string
-			for _, a := range operands {
-				if v, ok := strings.CutPrefix(a, "--tag="); ok {
-					tag = v
-				}
-				if v, ok := strings.CutPrefix(a, "--label="+keyLabel+"="); ok {
-					key = v
-				}
-			}
-			f.images[tag] = key
+			f.images[option(operands, "--tag=")] = option(operands, "--label="+keyLabel+"=")
 		}
 		return sh("cat >/dev/null; " + cmp.Or(f.build, "true"))
 	case stepRemove:
@@ -135,6 +123,16 @@ func (f *fakeDocker) tool(ctx context.Context, _ string, env []string, step stri
 		return sh(cmp.Or(f.remove, "true"))
 	}
 	panic(step)
+}
+
+// option は、operands の中の prefix で始まる引数の残りを返します。無ければ空です。
+func option(operands []string, prefix string) string {
+	for _, a := range operands {
+		if v, ok := strings.CutPrefix(a, prefix); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 func (f *fakeDocker) count(step string) int {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func Test_readService(t *testing.T) {
@@ -248,6 +249,35 @@ func Test_contextTar(t *testing.T) {
 	assert.Equal(t, []entry{{name: "Dockerfile", body: "FROM", mode: 0o644}, {name: "d/a", body: "x", mode: 0o644}, {name: "b", body: "y", mode: 0o755}}, got)
 }
 
+func Test_decodeBuild(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		raw  string
+		want error
+	}{
+		"知っている鍵だけなら読む":     {raw: "target: x"},
+		"知らない鍵が在れば落とす":     {raw: "target: x\nargs: {}", want: errCompose},
+		"値の形が違えば落とす":       {raw: "target: [x]", want: errCompose},
+		"mapping でなければ落とす": {raw: "x", want: errCompose},
+		"空の mapping なら落とす": {raw: "{}", want: errCompose},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var node yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte(tt.raw), &node))
+			var target string
+
+			err := decodeBuild(node, map[string]any{"target": &target})
+
+			require.ErrorIs(t, err, tt.want)
+			if tt.want == nil {
+				assert.Equal(t, "x", target)
+			}
+		})
+	}
+}
+
 func Test_plainFile(t *testing.T) {
 	t.Parallel()
 
@@ -262,6 +292,28 @@ func Test_plainFile(t *testing.T) {
 				assert.Equal(t, want, plainFile(p))
 			})
 		}
+	}
+}
+
+func Test_checkRun(t *testing.T) {
+	t.Parallel()
+
+	const mount = "--mount=type=secret,id=github_token"
+	for name, tt := range map[string]struct {
+		args []string
+		want error
+	}{
+		"option が無い":              {args: []string{"true"}},
+		"secret の mount":          {args: []string{mount, "true"}},
+		"コマンドの側の option は見ない":     {args: []string{"x", "--mount=type=bind"}},
+		"secret の後の bind の mount": {args: []string{mount, "--mount=type=bind,target=/x", "true"}, want: errDockerfile},
+		"知らない option":             {args: []string{"--network=host", "true"}, want: errDockerfile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkRun(tt.args), tt.want)
+		})
 	}
 }
 

@@ -81,22 +81,11 @@ func readService(raw []byte, service string) (buildSpec, error) {
 	if s.Image != "" || s.Platform != "" || !s.Extends.IsZero() || s.PullPolicy != "build" {
 		return buildSpec{}, xerrors.Wrapf(errCompose, "%s: image・platform・extends を置かず、pull_policy を build にしてください", service)
 	}
-	var build map[string]yaml.Node
-	if err := s.Build.Decode(&build); err != nil || len(build) == 0 {
-		return buildSpec{}, xerrors.Wrapf(errCompose, "%s: build が mapping ではありません", service)
-	}
 	var context string
 	var ids []string
 	var spec buildSpec
-	into := map[string]any{"context": &context, "dockerfile": &spec.dockerfile, "target": &spec.target, "secrets": &ids}
-	for key, node := range build {
-		dst, ok := into[key]
-		if !ok {
-			return buildSpec{}, xerrors.Wrapf(errCompose, "%s: build の %s は読めません", service, key)
-		}
-		if err := node.Decode(dst); err != nil {
-			return buildSpec{}, xerrors.Wrapf(errCompose, "%s: build の %s: %v", service, key, err)
-		}
+	if err := decodeBuild(s.Build, map[string]any{"context": &context, "dockerfile": &spec.dockerfile, "target": &spec.target, "secrets": &ids}); err != nil {
+		return buildSpec{}, xerrors.Wrap(err, service)
 	}
 	if context != noContext {
 		return buildSpec{}, xerrors.Wrapf(errCompose, "%s: build の context を %s にしてください", service, noContext)
@@ -113,6 +102,25 @@ func readService(raw []byte, service string) (buildSpec, error) {
 	}
 
 	return spec, nil
+}
+
+// decodeBuild は、build の鍵ごとの値を into の宛先へ読みます。into に無い鍵は errCompose にする。
+func decodeBuild(node yaml.Node, into map[string]any) error {
+	var build map[string]yaml.Node
+	if err := node.Decode(&build); err != nil || len(build) == 0 {
+		return xerrors.Wrap(errCompose, "build が mapping ではありません")
+	}
+	for key, value := range build {
+		dst, ok := into[key]
+		if !ok {
+			return xerrors.Wrapf(errCompose, "build の %s は読めません", key)
+		}
+		if err := value.Decode(dst); err != nil {
+			return xerrors.Wrapf(errCompose, "build の %s: %v", key, err)
+		}
+	}
+
+	return nil
 }
 
 // plainFile は、p がリポジトリの中のファイル1つを、変数・glob・.. なしで指すかを返します。
@@ -153,13 +161,8 @@ func dockerfileInputs(raw []byte, target string) ([]string, error) {
 			}
 			inputs = append(inputs, files...)
 		case "RUN":
-			for _, a := range args {
-				if !strings.HasPrefix(a, "--") {
-					break
-				}
-				if !secretRun.MatchString(a) {
-					return nil, xerrors.Wrapf(errDockerfile, "RUN %s", a)
-				}
+			if err := checkRun(args); err != nil {
+				return nil, err
 			}
 		case "ARG", "ENV", "SHELL", "WORKDIR", "USER", "ENTRYPOINT", "CMD", "LABEL":
 		default:
@@ -178,6 +181,20 @@ func dockerfileInputs(raw []byte, target string) ([]string, error) {
 	slices.Sort(inputs)
 
 	return slices.Compact(inputs), nil
+}
+
+// checkRun は、RUN の先頭の option が secret の mount だけかを確かめます。
+func checkRun(args []string) error {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "--") {
+			return nil
+		}
+		if !secretRun.MatchString(a) {
+			return xerrors.Wrapf(errDockerfile, "RUN %s", a)
+		}
+	}
+
+	return nil
 }
 
 // instructions は、Dockerfile を、行の継続を繋いだ命令ごとの語の並びに分けます。BuildKit は継続行を空白を足さずに繋ぐので、
