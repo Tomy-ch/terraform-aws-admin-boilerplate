@@ -120,7 +120,7 @@ In a repository with nobody able to approve, a person lowers only the actual req
 
 `make setup-branch-protection-apply` restores a ruleset whose required approval count is lower than the declaration to the declared value. Therefore, do the following after every apply.
 
-1. In the applied tree, send every ruleset with the approval count set to 0, with administrator credentials. The declaration files do not change. The command sends to the repository `gh` resolves for the clone; if you passed another one to the apply with `REPO_SETTINGS_REPO` or `GITHUB_REPOSITORY`, replace `{owner}/{repo}` with it. Confirm that the output has one line per file in `rulesets/` and that every line ends in 0
+1. In the applied tree, send every ruleset with the approval count set to 0, with administrator credentials. The declaration files do not change. The command sends to the repository `gh` resolves for the clone; if you passed another one to the apply with `REPO_SETTINGS_REPO` or `GITHUB_REPOSITORY`, replace `{owner}/{repo}` with it, and pass it to step 2 as well. Confirm that the output has one line per file in `rulesets/` and that every line ends in 0
 
    ```sh
    ls .github/settings/rulesets/*.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
@@ -139,7 +139,7 @@ In a repository with nobody able to approve, a person lowers only the actual req
 A Pull Request that renames the job behind the required context of the line rulesets (`release.json`, `hotfix.json`) reports only the new name, while the actual ruleset still requires the old one, so it cannot be merged first and applied afterwards. A person applies the declaration just before the merge.
 
 1. Get the Pull Request to where the new context and every other check succeed, and stop other merges into the lines
-2. In the tree of that Pull Request, replace only the line rulesets with administrator credentials. Do not use `make setup-branch-protection-apply`: it also sends every other ruleset the Pull Request changes, and restores a lowered approval count ("Lowering only the actual required approval count"). If the actual required approval count is not lowered, change the `= 0` in the command to the declared count
+2. In the tree of that Pull Request, replace only the line rulesets with administrator credentials. Do not use `make setup-branch-protection-apply`: it also sends every other ruleset the Pull Request changes, and restores a lowered approval count ("Lowering only the actual required approval count"). If the actual required approval count is not lowered, replace the `jq` line of the command with `cat "$1" |`, which sends each file as declared. The repository it sends to is decided as in that section; replace `{owner}/{repo}` and pass the same repository to step 3 in the same case
 
    ```sh
    ls .github/settings/rulesets/release.json .github/settings/rulesets/hotfix.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&

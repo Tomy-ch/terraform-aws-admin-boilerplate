@@ -122,7 +122,7 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 
 `make setup-branch-protection-apply` は、承認者数が宣言より少ない ruleset を宣言の値へ戻します。そのため、適用のたびに次を行います。
 
-1. 適用した木で、管理者の資格情報を使い、すべての ruleset を承認者数だけ 0 にして送る。宣言のファイルは変えない。送り先は、`gh` が clone から決めるリポジトリである。適用に `REPO_SETTINGS_REPO` か `GITHUB_REPOSITORY` で別のリポジトリを渡したなら、`{owner}/{repo}` をそれに置き換える。出力が `rulesets/` のファイルごとに1行で、どの行も 0 で終わることを確かめる
+1. 適用した木で、管理者の資格情報を使い、すべての ruleset を承認者数だけ 0 にして送る。宣言のファイルは変えない。送り先は、`gh` が clone から決めるリポジトリである。適用に `REPO_SETTINGS_REPO` か `GITHUB_REPOSITORY` で別のリポジトリを渡したなら、`{owner}/{repo}` をそれに置き換え、手順2にも同じものを渡す。出力が `rulesets/` のファイルごとに1行で、どの行も 0 で終わることを確かめる
 
    ```sh
    ls .github/settings/rulesets/*.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
@@ -141,7 +141,7 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 線の ruleset（`release.json`・`hotfix.json`）の required の context を報告する job を改名する Pull Request は、新しい名前だけを報告します。実態の ruleset は旧い名前を required としたままなので、先に merge して後から適用することはできません。人が merge の直前に宣言を適用します。
 
 1. その Pull Request で、新しい context とほかのすべての検査を成功させ、線へのほかの merge を止める
-2. その Pull Request の木で、管理者の資格情報を使い、線の ruleset だけを差し替える。`make setup-branch-protection-apply` は使わない。その Pull Request が変えるほかの ruleset も送り、下げた承認者数も宣言の値へ戻すためである（「実態の承認者数だけを下げる」）。実態の承認者数を下げていないなら、コマンドの `= 0` を宣言の承認者数に替える
+2. その Pull Request の木で、管理者の資格情報を使い、線の ruleset だけを差し替える。`make setup-branch-protection-apply` は使わない。その Pull Request が変えるほかの ruleset も送り、下げた承認者数も宣言の値へ戻すためである（「実態の承認者数だけを下げる」）。実態の承認者数を下げていないなら、コマンドの `jq` の行を `cat "$1" |` に替え、どのファイルも宣言のまま送る。送り先の決まり方はその節と同じである。別のリポジトリを渡したなら、同じように `{owner}/{repo}` を置き換え、手順3にも同じものを渡す
 
    ```sh
    ls .github/settings/rulesets/release.json .github/settings/rulesets/hotfix.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
