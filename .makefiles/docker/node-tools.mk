@@ -27,9 +27,10 @@ pin-pnpm-check:
 
 ## pin-pnpm-check と node-tools-lock-check は通信や照合の手前までしか見ない。配布物の sha256 と
 ## lockfile の integrity の照合は、イメージを組んだときにだけ走る。キャッシュした層では照合が
-## 走らないので --no-cache で組む。
+## 走らないので、層の cache を使わずに組む。渡す文脈は、ツールランナーの起動と同じ読み取りが選んだファイルだけである。
+# host(toolchain/compose-run): docker — ツールランナーの起動と同じ文脈で、イメージを組む
 node-tools-image-check:
-	@docker build --no-cache --target node_tools -f docker/tools/Dockerfile -t node-tools-image-check .
+	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,check-build -target node_tools -tag node-tools-image-check node_tool_runner)
 
 .PHONY: mise-npm-disabled-check ## mise が mise.toml の npm: の道具を入れる対象にしていないか検証
 
