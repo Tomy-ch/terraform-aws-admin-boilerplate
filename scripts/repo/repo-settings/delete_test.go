@@ -68,7 +68,7 @@ func Test_deleteRuleset(t *testing.T) {
 		})
 	}
 
-	body := func(id string, src string) func(t *testing.T, routes map[string]fakeResponse) {
+	body := func(id, src string) func(t *testing.T, routes map[string]fakeResponse) {
 		return func(t *testing.T, routes map[string]fakeResponse) {
 			t.Helper()
 			routes["GET /repos/o/r/rulesets/"+id] = ok(src)

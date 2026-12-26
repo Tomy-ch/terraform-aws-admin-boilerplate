@@ -20,9 +20,9 @@ import (
 var requirementEnvs = []string{"admin", "security", "log-archive", "prd", "stg", "dev"}
 
 const requirementBranches = `{"deploy": [
-  {"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "security", "env": "security", "from": ["release/"]},
-  {"branch": "log-archive", "env": "log-archive", "from": ["release/"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true, "after": ["develop", "staging"]},
-  {"branch": "staging", "env": "stg", "from": ["release/"]}, {"branch": "develop", "env": "dev", "from": ["release/"]}
+{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "security", "env": "security", "from": ["release/"]},
+{"branch": "log-archive", "env": "log-archive", "from": ["release/"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true, "after": ["develop", "staging"]},
+{"branch": "staging", "env": "stg", "from": ["release/"]}, {"branch": "develop", "env": "dev", "from": ["release/"]}
 ], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
 
 // requirementSpecs は、requirementBranches が求める8つ。[rulesetSpecs] が対象や context を落としたときに、確かめる相手まで
