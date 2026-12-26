@@ -46,11 +46,12 @@ gh pr checks <PR> --json name,state,link
   the copy that lasts. Where `AGENTS.md` requires the record in the body, write it there too, and before the merge check that it is
   still there and that a CI run the edit started, if any, is green. When the stricter rule *Choice of reviews* is on, its §3 applies here too. The comment stands in for the review records only when all of
   these hold; the other items of this section apply unchanged.
-  - The PR and every commit on it come from the automation. The command prints `true` and the login of each commit's author.
-    A commit that anyone else added goes through both reviews first.
+  - The PR and every commit on it come from the automation. The commands print `true`, then the author, the committer and
+    the signature check of each commit: the bot, `web-flow` or the bot, `true`. With any other line, the PR goes through both reviews first.
 
     ```sh
-    gh pr view <PR> --json author,commits --jq '.author.is_bot, (.commits[].authors[].login)'
+    gh pr view <PR> --json author --jq .author.is_bot
+    gh api --paginate "repos/{owner}/{repo}/pulls/<PR>/commits" --jq '.[] | "\(.author.login) \(.committer.login) \(.commit.verification.verified)"'
     ```
 
   - The change is small in the sense of `/cluster-worker` §5. For any other, `AGENTS.md` *Review arrangement* asks the owner

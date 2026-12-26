@@ -40,11 +40,12 @@ gh pr checks <PR> --json name,state,link
   見出しにした PR のコメントに記録を書く。head の SHA、何が変わったか、何を確かめたか、省いたスキルのそれぞれ、理由、見積もりを
   書く。本文は自動の側が書き直すことがあるので、残る写しはコメントである。`AGENTS.md` が本文への記録を求める所では、本文にも
   同じ記録を書き、merge の前に、残っていることと、その編集で CI が起動したなら緑であることを確かめる。厳しい規則 *Choice of reviews* が有効なら、その §3 をここにも当てる。コメントがレビューの記録の代わりになるのは、次がすべて成り立つときだけである。この節のほかの項は、そのまま当てる。
-  - PR と、その commit のすべてが、自動のものである。次の命令は `true` と、commit ごとの作者のログイン名を出す。ほかの誰かが
-    足した commit は、先に両方のレビューに掛ける。
+  - PR と、その commit のすべてが、自動のものである。次の命令は `true` と、commit ごとの作者・committer・署名の確かめを出す。
+    順に、bot、`web-flow` か bot、`true` である。違う行が在れば、その PR を先に両方のレビューに掛ける。
 
     ```sh
-    gh pr view <PR> --json author,commits --jq '.author.is_bot, (.commits[].authors[].login)'
+    gh pr view <PR> --json author --jq .author.is_bot
+    gh api --paginate "repos/{owner}/{repo}/pulls/<PR>/commits" --jq '.[] | "\(.author.login) \(.committer.login) \(.commit.verification.verified)"'
     ```
 
   - 変更が、`/cluster-worker` §5 の意味で小さい。それ以外では、レビューを省く前に所有者に訊くと `AGENTS.md` *レビューの段取り* が
