@@ -39,6 +39,9 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 
   - When `worktree remove` refuses with "modified or untracked files", check the contents with
     `git -C <worktree> status --short --ignored`. If all that remains is what step 4 allows to be lost, remove it with `--force`.
+  - A Go module cache inside the worktree is read-only and stops the removal halfway with "Permission denied". Run `chmod -R u+w` on
+    that cache before removing. If it already stopped, do the same and delete the path only when nothing but
+    that cache is left and `git worktree list` no longer shows the path.
   - When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm it is an ancestor of
     the line, then delete it with `-D`.
 - When deleting a remote branch, push from a worktree close to the tip of the release line (pre-push fails from the bare
@@ -49,8 +52,9 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 - **Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*), with `RUNNER_MODE=host`. An ai- target prints
   nothing on success, so read findings, counts, final verdict lines and printed commands from `tmp/ai-logs/<target>.txt`. Call
   targets whose output is itself the value (`make base-branch` and the like) bare.
-- Run local checks on the host. Leave anything run through docker to CI.
+- What `/cluster-worker` §6 still lets you run locally runs on the host. Leave anything run through docker to CI.
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
+- Commits run the hooks: `RUNNER_MODE=host git commit`. Do not put `--no-verify` on any commit, merge commits included.
 - The push hooks run locally on every push; they are not left to CI. Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
   misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
@@ -77,6 +81,8 @@ None of the rules in `.claude/skills/cluster-bootstrap/references/stricter-rules
 
 ## Reviews
 
+- Open the draft PR first. Run both reviews once its CI is green, on that head. Re-review the response commits before the push (`/impl-review` always with `--no-comment`), and put them
+  into one push: each push runs CI again.
 - The procedure for Codex is in `.claude/skills/impl-review/references/codex-reviewer.md` and
   `.claude/skills/impl-review/references/codex-run.md`. The model recommendation is in §2 of the latter.
 - The boundaries that make a change `高` are accounts and use cases.
@@ -118,9 +124,25 @@ When the PR touched a file that the promotion admission reads
 
 ## Steps added to the cleanup
 
-- Delete the network of the worktree's compose project (`<worktree-name>_default`), both after `/submit-pr` (its Step 10) and
-  before the worktree is removed. Do not prune, which would also delete other windows' networks.
+- The networks are those of the worktree's compose project. Delete them with the commands of `/submit-pr` Step 10, before `merge 可`
+  and again in the cleanup. They leave a network that a container is attached to. Do not prune, which would also delete other
+  windows' networks.
+- In the cleanup, also delete that project's images and Go cache volumes, in the worktree. Leave any other volume: it may hold data that cannot be rebuilt. The name filter leaves shared ones: compose labels a
+  shared image or volume with the project that made it, so `docker compose down --rmi local -v` would delete it.
+
+  ```sh
+  project=$(docker compose config --format json | jq -r '.name // empty')
+  if [ -n "$project" ]; then
+    docker image ls --filter "label=com.docker.compose.project=$project" --filter "reference=$project-*" --format '{{.Repository}}:{{.Tag}}' |
+      while read -r i; do docker image rm "$i"; done
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "name=^${project}_go_(mod|build)_cache\$" |
+      while read -r v; do docker volume rm "$v"; done
+  fi
+  ```
+
 - Run `make tool-image-prune` once when the cluster closes. It removes the shared tool images not used for 14 days and keeps the ones in use.
+- When `tmp/closed-loop/staged/` still holds a stamp, say so in the report. A hook collects it when the window is compacted
+  or closed in that worktree, not when it moves away, and a copy elsewhere is not read. The lead removes the worktree once no stamp is left in it.
 - Untracked tool workspaces that may remain are `.mise/` and the like.
 
 ## Stamp after the merge
@@ -189,7 +211,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 | File | Contents |
 | --- | --- |
 | `.claude/skills/cluster-lead/references/local-promotion.md` | promotion, tags and lines (lead) |
-| `.claude/skills/cluster-worker/references/local-checks.md` | choosing local checks, the light checks before handing back the head, and the pitfalls of tools, lint and tests |
+| `.claude/skills/cluster-worker/references/local-checks.md` | what is left to run locally, what to look at before handing back the head, and the pitfalls of tools, lint and tests |
 | `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR wording, issue drafts, public text, release notes |
 | `.claude/skills/cluster-worker/references/local-aws-terraform.md` | pitfalls of Terraform, IAM, Policy Test and AWS reads |
 | `.claude/skills/cluster-worker/references/local-promotion-compat.md` | changes that touch the promotion admission, egress, or the CI entry registry |

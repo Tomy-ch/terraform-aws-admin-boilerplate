@@ -3,8 +3,11 @@
 # 手元の検査（worker）
 
 `/cluster-worker` §6 の詳細である。どの層が何を検出するかは ADR-0401 決定4、道具の割当は ADR-0501 決定4 が持つ。
-Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使うコマンド* が持つ。ここに書くのは、クラスタで手元の
-負荷を抑えつつ CI での往復を減らすための選び方と、このリポジトリで踏んだ落とし穴である。
+Terraform の変更が merge の前に何を通すかは `AGENTS.md` *使うコマンド* が持つ。ここに書くのは、クラスタで手元に残る
+検査と、このリポジトリで踏んだ落とし穴である。
+
+**検査は CI で走らせる（`/cluster-worker` §6）。** 下で検査の走らせ方を述べる行が当たるのは、そこの例外が手元の実行を許すときだけ
+である。走らせよという求めではない。
 
 **make の target は `make ai-<target>` で呼ぶ**（`AGENTS.md` *使うコマンド*）。下で target を名前で挙げるときも、手元で
 走らせるのは ai- の形である。ai- は成功のとき何も出さないので、所見と件数は `tmp/ai-logs/<target>.txt` を読む。出力
@@ -12,28 +15,29 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
 
 ## 1. 選び方
 
-- **手元は変えた所だけを host で。** 全体の lint・test（`make tf-test`・`make tf-policy`・`make go-test` の全体、
-  `make tf-validate-test`・`make layer-check` の全体）、Security の道具の全体の走査（`make checkov`・`make kics`・
-  `make semgrep` ほか）、docker 経由のものは CI に任せる。load average が高いときは全体のテストを手元で走らせない。
-- 往復を減らしたいなら、Terraform・IAM・Policy を触った PR は触った root の `make tf-policy-eval`・
-  `make check-plan-expected`・`make layer-check` を、Go は golangci-lint を変えた package に（§4）先に当ててよい。
-- 不確かさが大きいところ（新しく書いた判定、壊れやすい変更）は絞って手元で走らせ、動くことがほぼ確かなもの
-  （触っていない区分、形だけの変更）は push して CI で判定する。
-- 手元の go test は、変えた関数のテストに `-run` で絞る。重い package の全体と import する側を並べて走らせない。
+- **lint・テスト・Security の道具は、変えた所の分も CI に任せる。** 変更が不確かなことは、手元で走らせる理由にならない。push して
+  CI を読む。
+- 変えた所に手元で当ててよいものが2つある。ファイルを書き換える整形（`terraform fmt <file>`・`gofmt -w <file>`）と、変えた package の
+  `go build`（出力は `tmp/` の下）である。`-check` の形・`terraform validate`・lint は CI が持ち、`go build` はその代わりにならない。
+- 往復を減らすには、一緒にすべき変更を1回の push にまとめ、CI の1回の run が報告したものを全部直してから次の push をする。
+- CI が落ちたら、まず落ちた段のログを読む。ログで足りなければ、落ちたものだけを host で1回走らせる。Terraform と Policy は root を1つ、
+  Go は落ちたテストを `-run` で、golangci-lint は報告された package だけにする（§4）。
 - `go test ... | tail` は終了コードを隠す。`&&` で commit に繋がない。
 
-## 2. head を返す前に必ず当てる（軽い）
+## 2. head を返す前
 
-| 検査 | いつ |
+| 検査 | 走る場所 |
 | --- | --- |
-| `make ai-md-lint RUNNER_MODE=host` | .md を足すか変えたとき。数秒で全体を見る。同じ構造の節を繰り返す文書は見出しに区別の語を入れる（MD024） |
-| `typos --config .typos.toml`（リポジトリ全体） | 毎回。対象を絞らない。fixture の ID は英単語の綴りを途中で切った形を避けて数字にする（typos が誤字と読む） |
-| `make ai-editorconfig-check RUNNER_MODE=host` | commit の直前に毎回。Go のテストの raw string の中の HCL・JSON の字下げは tab に（gofmt も golangci も見ない） |
-| `make ai-secret-scan RUNNER_MODE=host`・`make ai-trufflehog-scan RUNNER_MODE=host` | push の前（pre-push でも走る） |
-| 公開の文面の走査（`/cluster-worker` §7） | PR の本文・commit message・文書を出す前 |
+| 秘密の走査（`make secret-scan`・`make trufflehog-scan`） | 手元の pre-push の hook。手でもう1度走らせない |
+| 公開の文面の走査（`/cluster-worker` §7） | 手元。PR の本文・commit message・文書を出す前。CI は走らせない |
+| md-lint・typos・editorconfig-check | CI |
 
-- editorconfig-check に差分のファイルを渡すときは、消したファイルを外す（`git diff --name-only --diff-filter=d`）。
-- markdownlint-cli2 を直に打つと mise のエラーで落ちることがある。make の入口で走らせる。
+CI のものが1回で通るように書く。
+
+- 同じ構造の節を繰り返す文書は、見出しに区別の語を入れる（MD024）。
+- fixture の ID は、英単語の綴りを途中で切った形を避けて数字にする（typos が誤字と読む）。
+- Go のテストの raw string の中の HCL・JSON の字下げは tab にする（editorconfig-check が落とす。gofmt も golangci も見ない）。
+- markdownlint-cli2 を直に打つと mise のエラーで落ちることがある。失敗を直すときは make の入口で走らせる。
 
 ## 3. 生成物と宣言
 
@@ -46,7 +50,7 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
 - Go の関数を足したら、対応する Test を足す。`test-mapping` が落とし、それを呼ぶほかの検査と gate も連れて落ちる。
   `t.Skip` の理由に別のテストの名前を書かない（test-mapping が落とす）。理由は「なぜこの環境で確かめられないか」。
 - workflow を足すときは、`.github/egress.toml` の job、bullfrog の三つ組（`make egress-apply` と `make egress-check`）、
-  `.github/notify-channels.toml` の系統を同じ commit で揃え、`make actions-lint RUNNER_MODE=host` を走らせる。
+  `.github/notify-channels.toml` の系統を同じ commit で揃える。`make actions-lint` は CI が走らせる。
 - workflow の起動条件に新しいブランチの集合が要るときは、`scripts/repo/repo-settings` の集合に足して
   `make repo-settings-apply` で生成し、workflows の README の集合の表にも行を足す。
 - CI から host で python の道具を呼ぶ job を足すと、job-tools-lint が名指す宣言（uv と python の commands、
@@ -66,10 +70,10 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
   cd scripts && GOWORK=off golangci-lint run --config ../.golangci.yaml <packages>
   ```
 
-- `scripts/lib/` の package に関数を足したら、それを import するすべての package に golangci-lint と go vet を
-  当てる（contextcheck などが既存の呼び手を新たに落とす）。import する側は
-  `go -C scripts list -f '{{.ImportPath}} {{.Imports}}' ./...` で数える。
-- Sonar の規則は golangci の外にある。push の前に当てる。誤検知も、まずコードで解く。
+- `scripts/lib/` の package に関数を足すと、CI の golangci-lint と go vet で既存の呼び手が新たに落ちることが
+  ある（contextcheck など）。push の前に import する側を挙げ、同じ直しが要るかを読む:
+  `go -C scripts list -f '{{.ImportPath}} {{.Imports}}' ./...`。
+- Sonar の規則は golangci の外にある。push の前に、それに沿って書く。誤検知も、まずコードで解く。
   - 分岐とループの入れ子で認知的複雑さが15を越えそうなら、関数を分ける。
   - 同じ字面のリテラルが3回以上ある所を0にする。既存の字面に足して3回目になっても新しい所見になる。
 
@@ -77,8 +81,8 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
     rg -o '"([^"\\]|\\.){5,}"' <file> | sort | uniq -c | awk '$1>=3'
     ```
 
-- 検査のテストは、実物のファイルを読まず一時ディレクトリの fixture で組む（ADR-0702 決定17）。実物の木への当ては、手元で
-  その検査の make の入口を走らせて確かめる。
+- 検査のテストは、実物のファイルを読まず一時ディレクトリの fixture で組む（ADR-0702 決定17）。実物の木への当ては、
+  その検査を走らせる CI の job で確かめる。その検査を走らせる job がまだ無ければ、make の入口を手元で走らせる。
 - 対象が0件のときに落ちる番兵を足したら、既存の fixture に正しい対象を1つ足す口を作り、0件のケースは素の fixture で別に
   固定する。
 - 抑止せずに直す形: 書き込みと読み取りのパスは `os.Root`（`os.OpenRoot(dir)` の `ReadFile`）、テストの削除は
@@ -88,14 +92,17 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
 - Go のテストが module の外のファイル（`ops/control.json` など、`../../` で読む実物）を読むとき、go test はその
   変更を cache の鍵に入れず `(cached)` を返すことがある。実物を変えて確かめるときは `-count=1`。
 - Terraform だけを変えても、`scripts/` の Go のテストが Terraform のソースを直に読んで形を検査していることがある
-  （`scripts/aws/tf-local` など）。変えた領域を名指す `*_test.go` を `rg -l` で探し、その package を走らせる。
+  （`scripts/aws/tf-local` など）。変えた領域を名指す `*_test.go` を `rg -l` で探し、どんな形を求めているかを読む。
+  CI の Go Test は、すべての Terraform のパスで起動するわけではない。workflow のパスの条件が自分の PR を
+  選ばなければ、「merge 可」の前に、そのテストだけを手元で走らせる。
 - 並列のサブテストが1つの git リポジトリで worktree を作ると、CI の新しい git でだけ管理名が重なって落ちることが
   ある。サブテストごとにリポジトリを分ける。
 - 閉じた httptest のポートで「つながらない」を作ると、並列の別の server がそのポートを拾うことがある。宛先は
   `http://127.0.0.1:0/` にし、dial の `*net.OpError` であることを確かめる。
 - flock を Close だけで外すと、fork から exec までの子が fd の写しを持つ間は排他が残る。`LOCK_UN` を呼んでから閉じ、
   テストは写しを持つ子を生かしたまま取り直す決定的な形にする。
-- CI の Linux でだけ出る揺らぎは、golang の alpine イメージで `go test -count=N` を回して再現させる（`-race` には
+- CI の Linux でだけ出る揺らぎの再現には何度も走らせる必要があり、`/cluster-worker` §6 の例外に入らない。先に統括へ訊く。
+  やり方は、golang の alpine イメージで `go test -count=N` を回して再現させる（`-race` には
   gcc・musl-dev と `CGO_ENABLED=1`）。
 - 診断の文を CI の公開の面（run のログ・PR のコメント）へ出すときは、git・gh の stderr も ADR-0602 決定13 の対象
   として扱う。生の文は出さず、`scripts/lib/publicdiag` の形にする。生の文は手元の実行の経路だけに置く。
@@ -142,19 +149,19 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
 
 ## 6. Terraform のテストと Security の道具
 
-- 必須の入力を足したら、**呼び手のテストまで**走らせる。env の tests が usecase を `module { source = … }` で直接
+- 必須の入力を足したら、**呼び手のテストまで**直す。env の tests が usecase を `module { source = … }` で直接
   呼ぶ形があり、root の validate では捕まらない。`rg -l 'usecases/<usecase>"' -g '*.tftest.hcl'` で洗う。
-- usecase の内部の module に入力を足したら、その module 自身の `tests/` も走らせる。祖先の `tests/` を
-  `fd -t d '^tests$' usecases/<usecase>` で洗い、走らせた directory を報告で名指す。
-- Terraform のファイルを足したら、触った directory だけに Security の道具を4つとも当てる（ADR-0501 決定6 の
+- usecase の内部の module に入力を足したら、その module 自身の `tests/` も直す。祖先の `tests/` を
+  `fd -t d '^tests$' usecases/<usecase>` で洗い、その directory が走ったことを CI のログで確かめて、報告に名指す。
+- Terraform のファイルを足したら、Security の道具が4つともそれを読んだことを CI で確かめる（ADR-0501 決定6 の
   Checkov・KICS・Trivy・semgrep）。semgrep の規則は `.makefiles/security/semgrep.mk` が固定した commit から取る。
 - checkov は `*.tftest.hcl` も解釈し、`error_message` の補間の中の複数行の式・入れ子の補間・`format` の `%` で
-  「Parsing errors」（所見0件）で落ちる。error_message は決まった文か、1行の単純な補間にする。tftest を変えたら、
-  その directory に checkov を1本当てる。
-- resource_order の宣言は `make resource-order-check` と、値を崩す変異で確かめる。
+  「Parsing errors」（所見0件）で落ちる。error_message は決まった文か、1行の単純な補間にする。
+- resource_order の宣言には、CI が `make resource-order-check` を走らせる。落ちうることは、値を崩す変異で確かめる（§7）。
 
 ## 7. 変異（検査が落ちることを見る一時の書き換え）
 
+- 変異は CI が走らせないので、手元に残る。変異が落とすはずのテストだけを走らせ、package や directory の全体は走らせない。
 - commit の後に `git archive HEAD | tar -x -C <置き場>` の写しへ当て、直列に回す。作業ツリーに当てて戻さない。
 - **変異が当たったことを `git diff` で確かめてから判定を読む。** 置換の道具が黙って何もしないことがある。
 - 条件を1つずつ外して、対応するテストが落ちるかを見る。生き残ったら、同じ sentinel を返す別の経路と区別できる

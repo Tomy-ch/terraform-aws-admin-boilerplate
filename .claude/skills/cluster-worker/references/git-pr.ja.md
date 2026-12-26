@@ -28,12 +28,13 @@
 
 ## 2. commit
 
-- `/commit` は各 commit を `--no-verify` で作り、最後に hook の全体を1回走らせる（最後の検証の段）。クラスタで所有者の常設の
-  答えがあるときは その段を走らせない（`/cluster-bootstrap` §2）。単独の窓では `/commit` の手順どおりに走らせる。
+- **commit で hook を走らせるかは、`local.md` *検査と負荷* が決める。** merge commit も同じである。commit に `--no-verify` を
+  付けるのは、その節がそう述べるときだけである。何も書いていなければ、`--no-verify` を付けずに commit する。クラスタでは、`/commit` の最後に
+  検証の段が在っても走らせない（`/cluster-worker` §6）。単独の窓では `/commit` の手順に従う。どれも push（§3）には及ばない。
 - **件名の prefix の直後に issue 番号を置かない。** `Fix: #N` は閉じるキーワードとして読まれ、既定のブランチへの
   merge で issue が閉じる。番号は後ろへ回す（「Fix: …の…（#N）」）。commit の本文にも `Closes #N` を書かず、
   `Refs #N` にする。閉じるのは PR 本文の `Closes` だけ。
-- リリース線を取り込む merge commit は、既定の件名のまま（`git commit --no-verify --no-edit`）。`Merge: …` の
+- リリース線を取り込む merge commit は、既定の件名のまま（`git commit --no-edit`）。`Merge: …` の
   ような自作の件名は commit message の検査が型として落とす。merge の中の追加の直しは、本文に書くか型つきの別の commit に。
 - **`git mv` は移しを index に積み、素の `git commit` は index の全部を取る。** 移しを積んだまま別のパスを `git add` して
   commit すると、移しもその commit に入る。パスで区切るときは `git commit -- <paths>` を使い、移しはその commit の
