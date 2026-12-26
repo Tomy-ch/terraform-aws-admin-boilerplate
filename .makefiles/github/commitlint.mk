@@ -35,9 +35,18 @@ RANGE_FROM_RESOLVE = { [ -n "$$RANGE_FROM" ] || RANGE_FROM="origin/$$($(call RUN
 ## 範囲の件数の判定は scripts/release/commit-range が持つ。
 ## 引数は sh -c の位置引数で渡す（RUN_SCRIPT の $(2) は単一引用符の内側に入る）。範囲の両端は make の展開で
 ## レシピのシェルの文字列へ埋めず、env（RANGE_FROM・RANGE_TO）から読む。ref の名前は $ や " を含みうる。
-commitlint-range: export RANGE_FROM = $(call literal_value,COMMITLINT_FROM)
-commitlint-range: export RANGE_TO = $(call literal_value,COMMITLINT_TO)
+commitlint-range commitlint-push: export RANGE_FROM = $(call literal_value,COMMITLINT_FROM)
+commitlint-range commitlint-push: export RANGE_TO = $(call literal_value,COMMITLINT_TO)
 commitlint-range:
 	@$(RANGE_FROM_RESOLVE) && \
 	$(call RUN_SCRIPT,release/commit-range,"$$@") commit-range check -from "$$RANGE_FROM" -to "$$RANGE_TO" && \
+	$(NODE_TOOL) commitlint --from "$$RANGE_FROM" --to "$$RANGE_TO"
+
+## tag や ref の削除の push では範囲が0件になるので、commit-range がそう判定した終了コード（3）のときだけ、commitlint を起動せずに通す。
+.PHONY: commitlint-push ## push する範囲の commit message を検査（lefthook の pre-push が呼ぶ。commit が0件の範囲は通す）
+commitlint-push:
+	@$(RANGE_FROM_RESOLVE) || exit; rc=0; \
+	$(call RUN_SCRIPT,release/commit-range,"$$@") commit-range check -allow-empty -from "$$RANGE_FROM" -to "$$RANGE_TO" || rc=$$?; \
+	if [ "$$rc" -eq 3 ]; then exit 0; fi; \
+	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
 	$(NODE_TOOL) commitlint --from "$$RANGE_FROM" --to "$$RANGE_TO"
