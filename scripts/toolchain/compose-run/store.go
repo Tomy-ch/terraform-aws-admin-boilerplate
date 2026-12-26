@@ -103,7 +103,6 @@ func (s store) recorded() ([]image, error) {
 	return out, nil
 }
 
-// pruned は、prune がイメージ1つに下した結果です。
 type pruned int
 
 const (
@@ -112,8 +111,8 @@ const (
 	pruneAbsent
 )
 
-// pruneOne は、img が pruneAfter より長く使われていなければ消します。最後に使った時刻は、錠を取った後に読む。錠の
-// ファイルは消さない（消すと、開いたままの相手の錠と、新しいファイルの錠が並び立つ）。
+// pruneOne は、img が pruneAfter 以上使われていなければ消します。最後に使った時刻は、錠を取った後に読む。錠は消す子にも
+// 継がせる。この process だけが先に落ちても、消し終わるまで次の起動を待たせるためである。
 func pruneOne(ctx context.Context, st store, img image, d deps) (pruned, error) {
 	f, err := os.OpenFile(st.path(img, useSuffix), os.O_RDWR, 0o600)
 	if err != nil {
@@ -123,14 +122,17 @@ func pruneOne(ctx context.Context, st store, img image, d deps) (pruned, error) 
 	if ok, err := tryLock(f, syscall.LOCK_EX); err != nil || !ok {
 		return pruneKept, err
 	}
+	now := d.now()
 	info, err := f.Stat()
 	if err != nil {
 		return pruneKept, xerrors.Wrapf(errLock, "%v", err)
 	}
-	if d.now().Sub(info.ModTime()) < pruneAfter {
+	if now.Sub(info.ModTime()) < pruneAfter {
 		return pruneKept, nil
 	}
-	r, err := toolrun.Run(d.tool(ctx, "", nil, stepRemove, img.ref()))
+	cmd := d.tool(ctx, "", runEnv(d.environ()), stepRemove, img.ref())
+	cmd.ExtraFiles = []*os.File{f}
+	r, err := toolrun.Run(cmd)
 	if err != nil {
 		return pruneKept, err
 	}
@@ -192,8 +194,8 @@ func acquireLock(ctx context.Context, lock string, how int, d deps) (*os.File, e
 }
 
 // releaseLock は、f を閉じて錠を手放します。LOCK_UN は使わない —— 錠は fd を継いだ子孫と共有しており、外すと、まだ
-// 組み立てを続ける子孫がいても次の組み立てが錠を取れる。ファイルは消さない（消すと、別の process が開いた同じ名前の
-// 新しいファイルの錠と並び立つ）。
+// 組み立てを続ける子孫がいても次の組み立てが錠を取れる。ファイルはどこでも消さない（消すと、開いたままの錠と、同じ名前で
+// 作り直したファイルの錠が並び立つ）。
 func releaseLock(f *os.File) {
 	_ = f.Close()
 }

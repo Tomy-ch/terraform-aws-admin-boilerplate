@@ -33,7 +33,7 @@ graphify-update:
 # host(toolchain/compose-run): docker — ツールランナーの起動と同じ文脈で、イメージを組む
 python-tools-image-check:
 	@mkdir -p tmp
-	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,check-build -tag python-tools-image-check -iidfile tmp/python-tools-image-check.iid python_tool_runner)
+	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,check-build -target python_tools -tag python-tools-image-check -iidfile tmp/python-tools-image-check.iid python_tool_runner)
 	@docker run --rm "$$(sed -n 1p tmp/python-tools-image-check.iid)" git --version
 
 ## Q と GRAPH は空白や $ を含みうるので、make にも sh -c の本文にも展開させず、環境から引数として渡す（versions.mk の BASE と同じ）。

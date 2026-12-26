@@ -26,8 +26,7 @@ import (
 const (
 	composeFile = "docker-compose.yaml"
 	// noContext は、compose を直に打ったときの組み立ての文脈です。在らない場所を指し、compose だけでは組めなくする。
-	noContext = "./tmp/run-via-make"
-	// contextDockerfile は、組み立ての文脈の中の Dockerfile の名前です。
+	noContext         = "./tmp/run-via-make"
 	contextDockerfile = "Dockerfile"
 	// keyVersion は、ハッシュの作り方の版です。作り方か文脈の形を変えたら上げる。
 	keyVersion = "tool-image/1"
@@ -49,7 +48,6 @@ var (
 	secretRun = regexp.MustCompile(`^--mount=type=secret,id=[A-Za-z0-9_]+$`)
 )
 
-// secret は、組み立ての secret の名前と、値を持つ環境変数の名前です。
 type secret struct{ id, env string }
 
 // buildSpec は、docker-compose.yaml の service 1つの組み立ての宣言です。
@@ -182,7 +180,8 @@ func dockerfileInputs(raw []byte, target string) ([]string, error) {
 	return slices.Compact(inputs), nil
 }
 
-// instructions は、Dockerfile を、行の継続を繋いだ命令ごとの語の並びに分けます。
+// instructions は、Dockerfile を、行の継続を繋いだ命令ごとの語の並びに分けます。BuildKit は継続行を空白を足さずに繋ぐので、
+// 同じ繋ぎ方をする（足すと、行をまたいで割った --mount が option に見えない）。
 func instructions(raw []byte) ([][]string, error) {
 	var out [][]string
 	var cur strings.Builder
@@ -195,7 +194,10 @@ func instructions(raw []byte) ([][]string, error) {
 			continue
 		}
 		body, more := strings.CutSuffix(strings.TrimRight(line, " \t"), `\`)
-		cur.WriteString(body + " ")
+		if strings.HasSuffix(body, `\`) {
+			return nil, xerrors.Wrapf(errDockerfile, "行末の \\\\ は継続に読めません: %s", strings.TrimSpace(line))
+		}
+		cur.WriteString(body)
 		if more {
 			continue
 		}
@@ -248,7 +250,6 @@ func copySources(args []string, stages map[string]bool) ([]string, error) {
 	return srcs, nil
 }
 
-// inputFile は、組み立ての文脈に入れるファイル1つです。
 type inputFile struct {
 	name string
 	exec bool
@@ -316,8 +317,8 @@ func refuseIgnore(root, dockerfile string) error {
 	return nil
 }
 
-// imageKey は、組み立ての入力のハッシュです。欄の境目を長さで分け、隣の欄との取り違えを防ぐ。
-func imageKey(platform, target string, dockerfile []byte, files []inputFile) string {
+// imageKey は、組み立ての入力のハッシュです。secret は宣言だけを入れ、値を入れない。欄の境目を長さで分け、隣の欄との取り違えを防ぐ。
+func imageKey(platform string, spec buildSpec, dockerfile []byte, files []inputFile) string {
 	h := sha256.New()
 	field := func(b []byte) {
 		var n [8]byte
@@ -325,8 +326,12 @@ func imageKey(platform, target string, dockerfile []byte, files []inputFile) str
 		h.Write(n[:])
 		h.Write(b)
 	}
-	for _, s := range []string{keyVersion, platform, target} {
+	for _, s := range []string{keyVersion, platform, spec.target, strconv.Itoa(len(spec.secrets))} {
 		field([]byte(s))
+	}
+	for _, s := range spec.secrets {
+		field([]byte(s.id))
+		field([]byte(s.env))
 	}
 	field(dockerfile)
 	for _, f := range files {

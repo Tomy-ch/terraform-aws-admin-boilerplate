@@ -5,9 +5,8 @@
 #
 # terraform 本体はここに居ない（ADR-0503 決定5、docker/tools/README.md）。
 
-# ツールランナー（*_tool_runner）のイメージは make が用意する。scripts/toolchain/compose-run が build の宣言を読み、入力の
-# ハッシュを名前に持つイメージを組んで、上書きのファイルで渡す。compose だけで起動すると、古い入力のイメージで黙って
-# 走りうるので、context に在らない場所を書いて落とす。
+# ツールランナー（*_tool_runner）は make から起動する（scripts/README.md の compose-run）。compose だけで起動すると、古い
+# 入力のイメージで黙って走りうるので、pull_policy: build と在らない context を組み合わせて落とす。
 services:
   # 運用機構（scripts/）と、workflow・シェル・Terraform・コンテナ定義の検査（ADR-0503 決定6）。
   go_tool_runner:

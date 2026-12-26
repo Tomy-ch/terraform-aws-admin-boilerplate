@@ -2,7 +2,7 @@
 // ツール（ADR-0503 決定4・8）。
 //
 //	compose-run run <service> [command...]
-//	compose-run check-build -tag <ref> [-iidfile <path>] <service>
+//	compose-run check-build -target <段> -tag <ref> [-iidfile <path>] <service>
 //	compose-run prune
 //
 // イメージの名前は、組み立ての入力のハッシュを持つ（localhost/tool-image/<target>:<key>）。同じ入力の worktree は同じ
@@ -35,7 +35,8 @@ import (
 const interruptedExit = 130
 
 var (
-	errUsage       = xerrors.New("usage: compose-run run <service> [command...] | check-build -tag <ref> [-iidfile <path>] <service> | prune")
+	errUsage       = xerrors.New("usage: compose-run run <service> [command...] | check-build -target <段> -tag <ref> [-iidfile <path>] <service> | prune")
+	errTarget      = xerrors.New("service が組む段が、検査する段と違います")
 	errInterrupted = xerrors.New("シグナルで中断しました")
 )
 
@@ -91,7 +92,7 @@ func run(ctx context.Context, args []string, d deps) (int, error) {
 	default:
 		err = errUsage
 	}
-	if ctx.Err() != nil && err != nil {
+	if ctx.Err() != nil && (err != nil || code != 0) {
 		return interruptedExit, errInterrupted
 	}
 	if err != nil {
@@ -159,20 +160,25 @@ func cutService(args []string) (string, []string, bool) {
 }
 
 // runCheckBuild は、service のイメージを層の cache を使わずに組み、出力をそのまま見せて、組み立ての終了コードを返します。
+// service が組む段が -target と違えば errTarget にする。段を compose だけから取ると、別の段を組んで通る。
 func runCheckBuild(ctx context.Context, args []string, d deps) (int, error) {
 	fset := flag.NewFlagSet("compose-run check-build", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
+	target := fset.String("target", "", "service が組むはずの段")
 	tag := fset.String("tag", "", "組んだイメージに付ける名前")
 	iid := fset.String("iidfile", "", "組んだイメージの ID を書くファイル")
 	if err := fset.Parse(args); err != nil {
 		return 0, xerrors.Wrapf(errUsage, "%v", err)
 	}
-	if *tag == "" || fset.NArg() != 1 {
+	if *target == "" || *tag == "" || fset.NArg() != 1 {
 		return 0, errUsage
 	}
 	img, err := resolveImage(ctx, fset.Arg(0), d)
 	if err != nil {
 		return 0, err
+	}
+	if img.target != *target {
+		return 0, xerrors.Wrapf(errTarget, "%s: %s（検査するのは %s）", fset.Arg(0), img.target, *target)
 	}
 	operands := append(img.buildArgs(*tag, d.environ()), "--no-cache")
 	if *iid != "" {
@@ -212,7 +218,7 @@ func execDocker(argv, env []string) error {
 	return syscall.Exec(bin, argv, env) //nolint:gosec // 起動するのは docker compose run に固定し、道具の引数を渡すのがこの前置きの役目である
 }
 
-// runPrune は、記録したイメージのうち pruneAfter より長く使われていないものを消し、件数を出します。使用中の錠を取れない
+// runPrune は、記録したイメージのうち pruneAfter 以上使われていないものを消し、件数を出します。使用中の錠を取れない
 // もの、コンテナが使っているもの、記録の無いものは残す。
 func runPrune(ctx context.Context, args []string, d deps) error {
 	if len(args) != 0 {

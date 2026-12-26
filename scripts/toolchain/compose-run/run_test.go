@@ -1,11 +1,17 @@
 package main
 
 import (
+	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -17,7 +23,6 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// resolved は、d の木の go_tool_runner のイメージです。
 func resolved(t *testing.T, d deps) image {
 	t.Helper()
 	img, err := resolveImage(context.Background(), "go_tool_runner", d)
@@ -89,10 +94,10 @@ func Test_runService(t *testing.T) {
 		img := resolved(t, d)
 		f.images[img.ref()] = img.key
 		use := testStore(t, d).path(img, useSuffix)
-		held := false
+		var held []bool
 		f.onStep = func(step string) {
 			if step == stepInspect {
-				held = !lockFree(t, use)
+				held = append(held, !lockFree(t, use))
 			}
 		}
 		d.execTool = func(_, _ []string) error { return nil }
@@ -100,20 +105,17 @@ func Test_runService(t *testing.T) {
 		_, err := run(context.Background(), []string{"run", "go_tool_runner"}, d)
 
 		require.NoError(t, err)
-		assert.True(t, held, "在ると確かめた後に取ると、その間に prune が消しうる")
+		assert.Equal(t, []bool{true}, held, "在ると確かめた後に取ると、その間に prune が消しうる")
 	})
 
-	t.Run("起動した後も、継いだ fd が使用中の錠を持ち続ける", func(t *testing.T) {
+	t.Run("組み立ての docker を起動できなければ、2 で戻り、service を起動しない", func(t *testing.T) {
 		t.Parallel()
-		f := &fakeDocker{}
-		d := newDeps(t, f, &fakeClock{})
-		d.execTool = func(_, _ []string) error { return nil }
+		d := newDeps(t, &fakeDocker{broken: stepBuild}, &fakeClock{})
 
-		_, err := run(context.Background(), []string{"run", "go_tool_runner"}, d)
+		code, err := run(context.Background(), []string{"run", "go_tool_runner"}, d)
 
-		require.NoError(t, err)
-		// 偽の起動は process を置き換えないので、run が戻って元の fd を閉じても、複製した fd の錠だけが残る。
-		assert.False(t, lockFree(t, testStore(t, d).path(resolved(t, d), useSuffix)))
+		require.ErrorIs(t, err, toolrun.ErrTool)
+		assert.Equal(t, 2, code)
 	})
 
 	t.Run("組み立てが落ちれば、出力を見せて組み立ての終了コードで戻り、起動しない", func(t *testing.T) {
@@ -136,9 +138,11 @@ func Test_runService(t *testing.T) {
 		f.images[img.ref()] = img.key
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		environ, calls := d.environ, 0
+		environ, canceled := d.environ, false
 		d.environ = func() []string {
-			if calls++; calls == 2 { // 1回目は platform、2回目は起動の環境
+			// 上書きのファイルは、起動の環境を作る直前に書く。
+			if _, err := os.Stat(testStore(t, d).path(img, ".go_tool_runner.yaml")); err == nil {
+				canceled = true
 				cancel()
 			}
 			return environ()
@@ -147,8 +151,8 @@ func Test_runService(t *testing.T) {
 		code, err := run(ctx, []string{"run", "go_tool_runner"}, d)
 
 		require.ErrorIs(t, err, errInterrupted)
-		assert.Equal(t, interruptedExit, code)
-		assert.Equal(t, 2, calls)
+		assert.Equal(t, 130, code)
+		assert.True(t, canceled)
 	})
 
 	t.Run("docker へ置き換えられなければ、道具を起動できないとして 2 で戻る", func(t *testing.T) {
@@ -163,17 +167,95 @@ func Test_runService(t *testing.T) {
 	})
 }
 
+// Test_runService_exec は、process を実際に置き換えた後も、使用中の錠が残ることを確かめます。置き換えるのは、このテストを
+// 起動し直した子である。
+func Test_runService_exec(t *testing.T) {
+	t.Parallel()
+	if root := os.Getenv("COMPOSE_RUN_TEST_ROOT"); root != "" {
+		d := newDeps(t, &fakeDocker{}, &fakeClock{t: time.Now()})
+		d.cacheDir = func() (string, error) { return root, nil }
+		d.execTool = func(_, env []string) error {
+			return syscall.Exec("/bin/sh", []string{"sh", "-c", "echo ready; read -r _"}, env)
+		}
+		_, err := run(context.Background(), []string{"run", "go_tool_runner"}, d)
+		require.NoError(t, err)
+		return
+	}
+	d := newDeps(t, &fakeDocker{}, &fakeClock{})
+	cache, err := d.cacheDir()
+	require.NoError(t, err)
+	use := testStore(t, d).path(resolved(t, d), useSuffix)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^Test_runService_exec$")
+	child.Env = append(os.Environ(), "COMPOSE_RUN_TEST_ROOT="+cache)
+	stdin, err := child.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := child.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, child.Start())
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "ready\n", line)
+
+	assert.False(t, lockFree(t, use), "置き換えた後の process が錠を持っていないと、道具の途中で prune が消しうる")
+
+	require.NoError(t, stdin.Close())
+	_ = child.Wait()
+	assert.True(t, freeSoon(t, use), "道具が終われば外れる")
+}
+
 func Test_run(t *testing.T) {
 	t.Parallel()
+
+	t.Run("組み立ての途中で中断されれば、docker の終了コードによらず 130 で戻り、錠を返す", func(t *testing.T) {
+		t.Parallel()
+		for name, args := range map[string][]string{
+			"run":         {"run", "go_tool_runner"},
+			"check-build": {"check-build", "-target", "go_tools", "-tag", "t", "go_tool_runner"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				started := filepath.Join(t.TempDir(), "started")
+				f := &fakeDocker{build: "trap 'exit 17' TERM; : > '" + started + "'; while :; do sleep 0.05; done"}
+				d := newDeps(t, f, &fakeClock{})
+				// SIGTERM を受けて 17 で終わる docker にする。CommandContext の既定は SIGKILL である。
+				d.tool = func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+					cmd := f.tool(ctx, dir, env, step, operands...)
+					cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+					return cmd
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				go func() {
+					for range 1000 {
+						if _, err := os.Stat(started); err == nil {
+							break
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+					cancel()
+				}()
+
+				code, err := run(ctx, args, d)
+
+				require.ErrorIs(t, err, errInterrupted)
+				assert.Equal(t, 130, code)
+				assert.FileExists(t, started, "組み立てが始まる前に中断した")
+				assert.True(t, freeSoon(t, testStore(t, d).path(resolved(t, d), ".build")))
+			})
+		}
+	})
 
 	for name, args := range map[string][]string{
 		"サブコマンドが無い":                 nil,
 		"知らないサブコマンド":                {"build", "go_tool_runner"},
 		"run に service が無い":         {"run"},
 		"run の service が option":    {"run", "-x", "go_tool_runner"},
-		"check-build に -tag が無い":    {"check-build", "go_tool_runner"},
-		"check-build に service が無い": {"check-build", "-tag", "x"},
-		"check-build の service が2つ": {"check-build", "-tag", "x", "a", "b"},
+		"check-build に -target が無い": {"check-build", "-tag", "x", "go_tool_runner"},
+		"check-build に -tag が無い":    {"check-build", "-target", "x", "go_tool_runner"},
+		"check-build に service が無い": {"check-build", "-target", "x", "-tag", "x"},
+		"check-build の service が2つ": {"check-build", "-target", "x", "-tag", "x", "a", "b"},
 		"check-build に知らないフラグ":      {"check-build", "-x", "a"},
 		"prune に引数が在る":              {"prune", "x"},
 	} {
@@ -200,7 +282,7 @@ func Test_runCheckBuild(t *testing.T) {
 		img := resolved(t, d)
 		f.images[img.ref()] = img.key
 
-		code, err := run(context.Background(), []string{"check-build", "-tag", "t", "-iidfile", "tmp/x.iid", "go_tool_runner"}, d)
+		code, err := run(context.Background(), []string{"check-build", "-target", "go_tools", "-tag", "t", "-iidfile", "tmp/x.iid", "go_tool_runner"}, d)
 
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
@@ -209,14 +291,54 @@ func Test_runCheckBuild(t *testing.T) {
 		assert.Equal(t, "warn\n", d.stderr.(*bytes.Buffer).String())
 	})
 
+	t.Run("中断されていれば、組まずに 130 で戻る", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+		d := newDeps(t, f, &fakeClock{})
+		ctx, cancel := context.WithCancel(context.Background())
+		f.onStep = func(string) { cancel() }
+
+		code, err := run(ctx, []string{"check-build", "-target", "go_tools", "-tag", "t", "go_tool_runner"}, d)
+
+		require.ErrorIs(t, err, errInterrupted)
+		assert.Equal(t, 130, code)
+		assert.Zero(t, f.count(stepBuild))
+	})
+
 	t.Run("組み立てが落ちれば、その終了コードで戻る", func(t *testing.T) {
 		t.Parallel()
 		d := newDeps(t, &fakeDocker{build: "exit 17"}, &fakeClock{})
 
-		code, err := run(context.Background(), []string{"check-build", "-tag", "t", "go_tool_runner"}, d)
+		code, err := run(context.Background(), []string{"check-build", "-target", "go_tools", "-tag", "t", "go_tool_runner"}, d)
 
 		require.NoError(t, err)
 		assert.Equal(t, 17, code)
+	})
+
+	t.Run("service が別の段を組むなら、組まずに落とす", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+
+		code, err := run(context.Background(), []string{"check-build", "-target", "go_tools", "-tag", "t", "node_tool_runner"}, newDeps(t, f, &fakeClock{}))
+
+		require.ErrorIs(t, err, errTarget)
+		assert.Equal(t, 2, code)
+		assert.Zero(t, f.count(stepBuild))
+	})
+
+	t.Run("secret を宣言しない service は、token が在っても渡さずに組む", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+
+		code, err := run(context.Background(), []string{"check-build", "-target", "builder", "-tag", "t", "node_tool_runner"}, newDeps(t, f, &fakeClock{}))
+
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
+		assert.NotContains(t, strings.Join(f.args, " "), "--secret")
+		assert.NotContains(t, strings.Join(f.args, " "), "--iidfile", "-iidfile を渡していない")
+		for _, step := range []string{stepPlatform, stepBuild} {
+			assert.Equal(t, []string{"PATH=/bin", "RUNNER_UID=501"}, f.envs[step], step)
+		}
 	})
 
 	t.Run("入力を読めなければ、組まずに 2 で戻る", func(t *testing.T) {
@@ -225,7 +347,7 @@ func Test_runCheckBuild(t *testing.T) {
 		d := newDeps(t, f, &fakeClock{})
 		require.NoError(t, os.Remove(filepath.Join(d.root, "b.txt")))
 
-		code, err := run(context.Background(), []string{"check-build", "-tag", "t", "go_tool_runner"}, d)
+		code, err := run(context.Background(), []string{"check-build", "-target", "go_tools", "-tag", "t", "go_tool_runner"}, d)
 
 		require.ErrorIs(t, err, errInput)
 		assert.Equal(t, 2, code)
@@ -249,12 +371,27 @@ func Test_image_buildCommand(t *testing.T) {
 
 func Test_image_buildArgs(t *testing.T) {
 	t.Parallel()
-	img := image{target: "t", key: "k", platform: "linux/arm64", secrets: []secret{{id: "github_token", env: "GITHUB_TOKEN"}}}
 
-	assert.Contains(t, img.buildArgs("x", []string{"GITHUB_TOKEN=v"}), "--secret=id=github_token,env=GITHUB_TOKEN")
-	assert.NotContains(t, img.buildArgs("x", []string{"GITHUB_TOKEN="}), "--secret=id=github_token,env=GITHUB_TOKEN", "空の token は渡さない")
-	img.secrets = nil
-	assert.Len(t, img.buildArgs("x", []string{"GITHUB_TOKEN=v"}), 4, "宣言に無い secret は渡さない")
+	const flag = "--secret=id=github_token,env=GITHUB_TOKEN"
+	declared := []secret{{id: "github_token", env: "GITHUB_TOKEN"}}
+	for name, tt := range map[string]struct {
+		secrets []secret
+		environ string
+		want    bool
+	}{
+		"宣言した secret の値が在れば渡す": {secrets: declared, environ: "GITHUB_TOKEN=v", want: true},
+		"値が空なら渡さない":            {secrets: declared, environ: "GITHUB_TOKEN="},
+		"宣言に無い secret は渡さない":   {environ: "GITHUB_TOKEN=v"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := image{target: "t", key: "k", platform: "p", secrets: tt.secrets}.buildArgs("x", []string{tt.environ})
+
+			assert.Equal(t, tt.want, slices.Contains(got, flag))
+			assert.NotContains(t, strings.Join(got, " "), "=v", "値そのものを引数に書かない")
+		})
+	}
 }
 
 func Test_ensureImage(t *testing.T) {
@@ -265,6 +402,22 @@ func Test_ensureImage(t *testing.T) {
 		d := newDeps(t, f, &fakeClock{})
 		return d, resolved(t, d), testStore(t, d)
 	}
+
+	t.Run("在れば、別の組み立てが錠を持っていても待たない", func(t *testing.T) {
+		t.Parallel()
+		c := &fakeClock{}
+		f := &fakeDocker{}
+		d := newDeps(t, f, c)
+		img, st := resolved(t, d), testStore(t, d)
+		f.images[img.ref()] = img.key
+		defer holdLock(t, st.path(img, ".build"))()
+
+		code, err := ensureImage(context.Background(), st, img, d)
+
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
+		assert.Zero(t, c.slept)
+	})
 
 	t.Run("錠を待つ間に別の起動が組んでいれば、組まない", func(t *testing.T) {
 		t.Parallel()
@@ -295,6 +448,7 @@ func Test_ensureImage(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
+		assert.Contains(t, d.stderr.(*bytes.Buffer).String(), "already exists", "落ちたことは見せる")
 	})
 
 	t.Run("組み立てが通ったのにイメージが無ければ、成功としない", func(t *testing.T) {
@@ -317,31 +471,36 @@ func Test_ensureImage(t *testing.T) {
 		assert.Zero(t, f.count(stepBuild))
 	})
 
+	t.Run("組み立ての後の問い合わせが落ちれば、イメージが無いとは言わない", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+		d, img, st := setup(t, f)
+		f.onStep = func(step string) {
+			if step == stepBuild {
+				f.inspect = "echo 'failed to connect to the docker API' >&2; exit 1"
+			}
+		}
+
+		_, err := ensureImage(context.Background(), st, img, d)
+
+		require.ErrorIs(t, err, errDaemon)
+		require.NotErrorIs(t, err, errImage)
+	})
+
 	t.Run("組み立ての子は錠の fd を継ぎ、残る子孫が終わるまで錠を手放さない", func(t *testing.T) {
 		t.Parallel()
 		// 継がないと、この process だけが落ちたときに、子の組み立ての途中で錠が外れる。
-		f := &fakeDocker{build: "[ -e /dev/fd/3 ] || exit 9; sleep 1 >/dev/null 2>&1 &", appear: true}
+		end := filepath.Join(t.TempDir(), "end")
+		f := &fakeDocker{appear: true, build: "(while [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
 		d, img, st := setup(t, f)
 
-		code, err := ensureImage(context.Background(), st, img, d)
+		_, err := ensureImage(context.Background(), st, img, d)
 
 		require.NoError(t, err)
-		assert.Equal(t, 0, code)
 		lock := st.path(img, ".build")
-		assert.False(t, lockFree(t, lock))
-		assert.Eventually(t, func() bool { return lockFree(t, lock) }, 5*time.Second, 50*time.Millisecond)
-	})
-
-	t.Run("組み立ての途中で中断されれば、中断で戻り、錠を返す", func(t *testing.T) {
-		t.Parallel()
-		d, img, st := setup(t, &fakeDocker{build: "exec sleep 10"})
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		defer cancel()
-
-		_, err := ensureImage(ctx, st, img, d)
-
-		require.ErrorIs(t, err, errInterrupted)
-		assert.True(t, freeSoon(t, st.path(img, ".build")))
+		assert.False(t, freeSoon(t, lock), "子孫がまだ組み立てているのに、次の組み立てが錠を取れる")
+		require.NoError(t, os.WriteFile(end, nil, 0o600))
+		assert.Eventually(t, func() bool { return lockFree(t, lock) }, 10*time.Second, 20*time.Millisecond)
 	})
 }
 
@@ -377,6 +536,15 @@ func Test_present(t *testing.T) {
 func Test_resolvePlatform(t *testing.T) {
 	t.Parallel()
 
+	t.Run("variant の付いた platform を受け入れる", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := resolvePlatform(context.Background(), newDeps(t, &fakeDocker{platform: "echo linux/arm64/v8"}, &fakeClock{}))
+
+		require.NoError(t, err)
+		assert.Equal(t, "linux/arm64/v8", got)
+	})
+
 	t.Run("DOCKER_DEFAULT_PLATFORM が在れば、daemon に聞かずに使う", func(t *testing.T) {
 		t.Parallel()
 		f := &fakeDocker{}
@@ -390,11 +558,16 @@ func Test_resolvePlatform(t *testing.T) {
 		assert.Empty(t, f.steps)
 	})
 
-	for _, bad := range []string{"linux", "linux/arm64\n    privileged: true", " "} {
-		t.Run("読めない platform なら落とす: "+bad, func(t *testing.T) {
+	for name, script := range map[string]string{
+		"アーキテクチャが無い": "echo linux",
+		"2行に渡る":      "echo linux/arm64; echo '    privileged: true'",
+		"空":          "true",
+		"答えを出した後に docker が落ちる": "echo linux/arm64; exit 1",
+	} {
+		t.Run(name+"なら落とす", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := resolvePlatform(context.Background(), newDeps(t, &fakeDocker{platform: bad}, &fakeClock{}))
+			_, err := resolvePlatform(context.Background(), newDeps(t, &fakeDocker{platform: script}, &fakeClock{}))
 
 			require.ErrorIs(t, err, errDaemon)
 		})
@@ -405,7 +578,6 @@ func Test_runPrune(t *testing.T) {
 	t.Parallel()
 
 	start := time.Unix(1_700_000_000, 0)
-	// used は、start に使ったイメージを1つ記録した置き場を作り、時計を age だけ進めます。
 	used := func(t *testing.T, f *fakeDocker, age time.Duration) (deps, string) {
 		t.Helper()
 		c := &fakeClock{t: start}
@@ -499,19 +671,68 @@ func Test_runPrune(t *testing.T) {
 		assert.Equal(t, 2, code)
 	})
 
+	t.Run("先の削除が失敗しても残りを処理し、件数と失敗の両方を返す", func(t *testing.T) {
+		t.Parallel()
+		first := filepath.Join(t.TempDir(), "first")
+		f := &fakeDocker{remove: "[ -e '" + first + "' ] && exit 0; : > '" + first + "'; echo 'cannot connect' >&2; exit 1"}
+		d, _ := used(t, f, pruneAfter)
+		other := testStore(t, d).path(image{target: "zz", key: strings.Repeat("0", 64)}, useSuffix)
+		require.NoError(t, os.WriteFile(other, nil, 0o600))
+		require.NoError(t, os.Chtimes(other, start, start))
+
+		code, err := run(context.Background(), []string{"prune"}, d)
+
+		require.ErrorIs(t, err, errDaemon)
+		assert.Equal(t, 2, code)
+		assert.Equal(t, 2, f.count(stepRemove))
+		assert.Contains(t, out(d), "1 件を消しました")
+	})
+
+	t.Run("消す子にも錠を継がせる", func(t *testing.T) {
+		t.Parallel()
+		end := filepath.Join(t.TempDir(), "end")
+		f := &fakeDocker{remove: "(while [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
+		d, use := used(t, f, pruneAfter)
+
+		_, err := run(context.Background(), []string{"prune"}, d)
+
+		require.NoError(t, err)
+		assert.False(t, freeSoon(t, use), "prune だけが先に落ちると、消し終わる前に次の起動が始まる")
+		require.NoError(t, os.WriteFile(end, nil, 0o600))
+		assert.Eventually(t, func() bool { return lockFree(t, use) }, 10*time.Second, 20*time.Millisecond)
+	})
+
+	t.Run("中断されれば、残りを消さずに 130 で戻る", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeDocker{}
+		d, _ := used(t, f, pruneAfter)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		code, err := run(ctx, []string{"prune"}, d)
+
+		require.ErrorIs(t, err, errInterrupted)
+		assert.Equal(t, 130, code)
+		assert.Zero(t, f.count(stepRemove))
+	})
+
 	t.Run("起動の記録でないファイルは読まない", func(t *testing.T) {
 		t.Parallel()
 		f := &fakeDocker{}
 		d := newDeps(t, f, &fakeClock{t: start})
 		st := testStore(t, d)
-		for _, name := range []string{"x.use", "go_tools.zz.use", "go_tools." + resolved(t, d).key + ".build"} {
-			require.NoError(t, os.WriteFile(filepath.Join(st.dir, name), nil, 0o600))
+		key := resolved(t, d).key
+		for _, name := range []string{"x.use", "go_tools.zz.use", "go_tools." + key + ".build", "go_tools." + key + ".use.bak", "x.go_tools." + key + ".use", "go_tools." + key + "0.use", "go_tools." + key[1:] + ".use"} {
+			p := filepath.Join(st.dir, name)
+			require.NoError(t, os.WriteFile(p, nil, 0o600))
+			require.NoError(t, os.Chtimes(p, start, start.Add(-pruneAfter)))
 		}
 
 		_, err := run(context.Background(), []string{"prune"}, d)
 
 		require.NoError(t, err)
 		assert.Zero(t, f.count(stepRemove))
+		assert.Contains(t, out(d), "以内の記録 0 件")
 	})
 }
 
@@ -602,7 +823,7 @@ func Test_resolveImage(t *testing.T) {
 		file, body string
 		want       error
 	}{
-		"compose が読めない":      {file: composeFile, body: "services: [", want: errCompose},
+		"compose を解釈できない":    {file: composeFile, body: "services: [", want: errCompose},
 		".dockerignore が在る":  {file: ".dockerignore", body: "b.txt", want: errInput},
 		"Dockerfile を読み取れない": {file: "docker/Dockerfile", body: "FROM a:1 AS go_tools\nADD x /\n", want: errDockerfile},
 	} {
@@ -614,6 +835,48 @@ func Test_resolveImage(t *testing.T) {
 			_, err := resolveImage(context.Background(), "go_tool_runner", d)
 
 			require.ErrorIs(t, err, tt.want)
+		})
+	}
+
+	t.Run("文脈の tar には、ハッシュに入れた Dockerfile と全てのファイルが同じ中身で入る", func(t *testing.T) {
+		t.Parallel()
+		d := newDeps(t, &fakeDocker{}, &fakeClock{})
+
+		img := resolved(t, d)
+
+		names, err := dockerfileInputs([]byte(testDockerfile), "go_tools")
+		require.NoError(t, err)
+		want := map[string]string{contextDockerfile: testDockerfile}
+		for _, name := range names {
+			body, err := os.ReadFile(filepath.Join(d.root, filepath.FromSlash(name)))
+			require.NoError(t, err)
+			want[name] = string(body)
+		}
+		got := map[string]string{}
+		for r := tar.NewReader(bytes.NewReader(img.context)); ; {
+			h, err := r.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			require.NoError(t, err)
+			body, err := io.ReadAll(r)
+			require.NoError(t, err)
+			got[h.Name] = string(body)
+		}
+		assert.Equal(t, want, got)
+	})
+
+	for _, name := range []string{composeFile, "docker/Dockerfile", "tools/a.txt"} {
+		t.Run(name+" が無ければ、docker を起動せずに errInput で落とす", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeDocker{}
+			d := newDeps(t, f, &fakeClock{})
+			require.NoError(t, os.Remove(filepath.Join(d.root, filepath.FromSlash(name))))
+
+			_, err := resolveImage(context.Background(), "go_tool_runner", d)
+
+			require.ErrorIs(t, err, errInput)
+			assert.Empty(t, f.steps)
 		})
 	}
 }
@@ -674,7 +937,38 @@ func Test_store_writeOverride(t *testing.T) {
 		assert.Len(t, es, 1)
 	})
 
-	t.Run("書けなければ落とす", func(t *testing.T) {
+	t.Run("一時ファイルを作れなければ、前の中身を残す", func(t *testing.T) {
+		t.Parallel()
+		st, img := store{dir: t.TempDir()}, image{target: "t", key: "k", platform: "linux/amd64"}
+		name, err := st.writeOverride("s", img)
+		require.NoError(t, err)
+		before, err := os.ReadFile(name)
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(st.dir, 0o500))       //nolint:gosec // 書けない置き場にする
+		t.Cleanup(func() { _ = os.Chmod(st.dir, 0o700) }) //nolint:gosec // 後始末のために戻す
+
+		_, err = st.writeOverride("s", image{target: "t", key: "k", platform: "linux/arm64"})
+
+		require.ErrorIs(t, err, errLock)
+		after, err := os.ReadFile(name)
+		require.NoError(t, err)
+		assert.Equal(t, string(before), string(after))
+	})
+
+	t.Run("置き換えられなければ落とし、書きかけのファイルを残さない", func(t *testing.T) {
+		t.Parallel()
+		st, img := store{dir: t.TempDir()}, image{target: "t", key: "k"}
+		require.NoError(t, os.Mkdir(st.path(img, ".s.yaml"), 0o700))
+
+		_, err := st.writeOverride("s", img)
+
+		require.ErrorIs(t, err, errLock)
+		es, err := os.ReadDir(st.dir)
+		require.NoError(t, err)
+		assert.Len(t, es, 1)
+	})
+
+	t.Run("置き場が無ければ落とす", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := store{dir: filepath.Join(t.TempDir(), "missing")}.writeOverride("s", image{target: "t", key: "k"})
@@ -713,22 +1007,24 @@ func Test_pruneOne(t *testing.T) {
 	t.Run("錠を取った後の時刻で判定する", func(t *testing.T) {
 		t.Parallel()
 		f := &fakeDocker{}
-		c := &fakeClock{t: time.Unix(1_700_000_000, 0)}
-		d := newDeps(t, f, c)
+		at := time.Unix(1_700_000_000, 0)
+		d := newDeps(t, f, &fakeClock{t: at})
 		img, st := resolved(t, d), testStore(t, d)
 		use := st.path(img, useSuffix)
 		require.NoError(t, os.WriteFile(use, nil, 0o600))
-		require.NoError(t, os.Chtimes(use, c.t, c.t.Add(-pruneAfter)))
+		require.NoError(t, os.Chtimes(use, at, at.Add(-pruneAfter)))
+		// 錠を取る直前に、別の起動が時刻を進めて終わった形。now は錠を取った後に呼ばれる。
+		d.now = func() time.Time {
+			assert.False(t, lockFree(t, use), "錠を取る前に時計を読んだ")
+			assert.NoError(t, os.Chtimes(use, at, at))
+			return at
+		}
 
 		got, err := pruneOne(context.Background(), st, img, d)
-		require.NoError(t, err)
-		assert.Equal(t, pruneRemoved, got)
 
-		require.NoError(t, os.Chtimes(use, c.t, c.t))
-		got, err = pruneOne(context.Background(), st, img, d)
 		require.NoError(t, err)
 		assert.Equal(t, pruneKept, got)
-		assert.Equal(t, 1, f.count(stepRemove))
+		assert.Zero(t, f.count(stepRemove))
 	})
 
 	t.Run("記録のファイルが無ければ落とす", func(t *testing.T) {

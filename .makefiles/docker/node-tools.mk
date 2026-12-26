@@ -30,7 +30,7 @@ pin-pnpm-check:
 ## 走らないので、層の cache を使わずに組む。渡す文脈は、ツールランナーの起動と同じ読み取りが選んだファイルだけである。
 # host(toolchain/compose-run): docker — ツールランナーの起動と同じ文脈で、イメージを組む
 node-tools-image-check:
-	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,check-build -tag node-tools-image-check node_tool_runner)
+	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,check-build -target node_tools -tag node-tools-image-check node_tool_runner)
 
 .PHONY: mise-npm-disabled-check ## mise が mise.toml の npm: の道具を入れる対象にしていないか検証
 

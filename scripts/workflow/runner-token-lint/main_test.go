@@ -1011,7 +1011,8 @@ func Test_checkComposeLauncher(t *testing.T) {
 		"token を外す前置きを替える":  {from: "RUN_SCRIPT_HOST_ARGS,", to: "RUN_SCRIPT_HOST,", want: notShape},
 		"run のサブコマンドを外す":    {from: " run $(1)", to: " $(1)", want: notShape},
 		"ほかのサブコマンドを起動する":    {from: " run $(1)", to: " check-build $(1)", want: notShape},
-		"知らない引数を足す":         {from: " run $(1)", to: ` -lock "$(CURDIR)/tmp/compose-build.lock" $(1)`, want: notShape},
+		"前の形の引数で起動する":       {from: " run $(1)", to: ` -lock "$(CURDIR)/tmp/compose-build.lock" $(1)`, want: notShape},
+		"知らない引数を足す":         {from: " run $(1)", to: ` run -lock "$(CURDIR)/tmp/compose-build.lock" $(1)`, want: notShape},
 		"make の参照で区切りを変えうる": {from: "RUNNER_UID=", to: "RUNNER_UID=${OTHER} ", want: notShape},
 	}
 	for name, tt := range tests {

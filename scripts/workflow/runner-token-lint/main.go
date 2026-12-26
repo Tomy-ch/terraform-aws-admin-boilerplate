@@ -355,8 +355,7 @@ func checkHostToken(v string) string {
 
 // composeValue は、ツールランナーの前置きの値の全体です。token は hostGitHubVar を1回だけ、
 // compose-run を起動する RUN_SCRIPT_HOST_ARGS と同じコマンドの環境の代入として受ける。RUN_SCRIPT_HOST_ARGS は
-// compose-run のビルドから token を外し（hostUnsetValues）、compose-run はイメージの build の secret のために
-// token を docker compose へ渡す。GitHub 用の前置きと同じく全体の字面の一致で見る —— シェルの読みを推し量る判定は、
+// compose-run のビルドから token を外し（hostUnsetValues）、compose-run は token を docker build の secret にだけ使う。GitHub 用の前置きと同じく全体の字面の一致で見る —— シェルの読みを推し量る判定は、
 // 別のコマンドへの参照、make の参照の展開による区切りの変化、compose の名前を表示するだけの本文を取りこぼす。
 // 形を変えるなら、ここを同じ変更で直す。
 const composeValue = `RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) $(call RUN_SCRIPT_HOST_ARGS,toolchain/compose-run) run $(1)`

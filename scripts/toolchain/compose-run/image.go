@@ -38,7 +38,6 @@ var (
 	platformName = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9_]+(/[a-z0-9]+)?$`)
 )
 
-// image は、service のイメージの名前と、組み立てに要るものです。
 type image struct {
 	target, key, platform string
 	secrets               []secret
@@ -81,14 +80,14 @@ func resolveImage(ctx context.Context, service string, d deps) (image, error) {
 		return image{}, err
 	}
 
-	return image{target: spec.target, key: imageKey(platform, spec.target, df[0].body, files), platform: platform, secrets: spec.secrets, context: body}, nil
+	return image{target: spec.target, key: imageKey(platform, spec, df[0].body, files), platform: platform, secrets: spec.secrets, context: body}, nil
 }
 
 // resolvePlatform は、組み立てと起動に使う platform を返します。DOCKER_DEFAULT_PLATFORM が無ければ daemon に聞く。
 func resolvePlatform(ctx context.Context, d deps) (string, error) {
 	p := lookupEnv(d.environ(), "DOCKER_DEFAULT_PLATFORM")
 	if p == "" {
-		r, err := toolrun.Run(d.tool(ctx, "", nil, stepPlatform))
+		r, err := toolrun.Run(d.tool(ctx, "", runEnv(d.environ()), stepPlatform))
 		if err != nil {
 			return "", err
 		}
@@ -104,10 +103,10 @@ func resolvePlatform(ctx context.Context, d deps) (string, error) {
 	return p, nil
 }
 
-// present は、img の名前のイメージが在り、入力のハッシュと platform が一致するかを返します。docker の失敗は「無い」に
-// 丸めず errDaemon にする。
+// present は、img の名前のイメージが在り、入力のハッシュと OS・アーキテクチャが要求に合うかを返します。docker が
+// no such image と答えたときだけ無いとし、ほかの失敗は errDaemon にする。
 func present(ctx context.Context, img image, d deps) (bool, error) {
-	r, err := toolrun.Run(d.tool(ctx, "", nil, stepInspect, img.ref()))
+	r, err := toolrun.Run(d.tool(ctx, "", runEnv(d.environ()), stepInspect, img.ref()))
 	if err != nil {
 		return false, err
 	}
@@ -146,14 +145,18 @@ func (i image) buildCommand(ctx context.Context, d deps, operands []string) (*ex
 	if ctx.Err() != nil {
 		return nil, errInterrupted
 	}
-	cmd := d.tool(ctx, "", nil, stepBuild, operands...)
+	env := d.environ()
+	if len(i.secrets) == 0 {
+		env = runEnv(env)
+	}
+	cmd := d.tool(ctx, "", env, stepBuild, operands...)
 	cmd.Stdin = bytes.NewReader(i.context)
 
 	return cmd, nil
 }
 
-// ensureImage は、img が無ければ組み立ての錠を取って組みます。組み立てが落ちれば、出力を stderr へ出し、その終了コードを
-// 返す。
+// ensureImage は、img が無ければ組み立ての錠を取って組みます。組み立てが落ちれば、出力を stderr へ出し、組み立ての終了コードを
+// 返す。ただし、その時に同じ入力のイメージが在れば成功とする。
 //
 // 錠を置くのは、同じ名前のイメージを同時に書き出すと、後の側が「already exists」で落ちるためである。錠の fd は組み立ての
 // 子にも継がせ、この process だけが先に落ちても、子が生きている間は錠が残るようにする。
@@ -181,14 +184,15 @@ func ensureImage(ctx context.Context, st store, img image, d deps) (int, error) 
 	if err != nil {
 		return 0, err
 	}
+	if r.Code != 0 {
+		fmt.Fprint(d.stderr, r.Combined)
+	}
 	ok, err := present(ctx, img, d)
 	switch {
 	case ok:
 		return 0, nil
 	case r.Code != 0:
 		// 錠の届かない相手（別の利用者など）が同じ名前を書き出していたら在る。無ければ、組み立ての失敗をそのまま返す。
-		fmt.Fprint(d.stderr, r.Combined)
-
 		return r.Code, nil
 	case err != nil:
 		return 0, err
@@ -197,7 +201,6 @@ func ensureImage(ctx context.Context, st store, img image, d deps) (int, error) 
 	return 0, xerrors.Wrap(errImage, img.ref())
 }
 
-// command は、docker を段ごとに起動するコマンドです。
 func command(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
 	var args []string
 	switch step {

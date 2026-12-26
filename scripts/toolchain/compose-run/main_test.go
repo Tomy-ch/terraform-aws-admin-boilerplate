@@ -72,35 +72,40 @@ func freeSoon(t *testing.T, lock string) bool {
 	return lockFree(t, lock)
 }
 
-// fakeDocker は、docker の段を偽物に差し替え、起動した段と operand を記録します。images は在るイメージの名前から
-// label のハッシュへの写しで、組み立ての段が成功すれば足す。
+// fakeDocker は、起動した段と operand を記録します。images はイメージの名前から label のハッシュへの写しで、既定の
+// 組み立てでは lose が偽なら登録し、appear が真なら台本の終わり方によらず登録する。
 type fakeDocker struct {
-	images   map[string]string
-	platform string
-	// build と remove は、段の代わりに走らせる sh の台本です。空なら成功する。
-	build, remove string
-	// inspect は、在る無しを答える代わりに走らせる sh の台本です。
-	inspect string
-	// lose は、組み立てが成功してもイメージを足さない。
-	lose bool
-	// appear は、組み立てが失敗しても、別の相手が組んだものとしてイメージを足す。
+	images map[string]string
+	// platform・inspect・build・remove は、段の代わりに走らせる sh の台本です。空なら実物と同じ形で答える。
+	platform, inspect, build, remove string
+	// broken は、起動できない段です。
+	broken string
+	lose   bool
 	appear bool
 	steps  []string
 	args   []string
+	envs   map[string][]string
 	onStep func(step string)
 }
 
-func (f *fakeDocker) tool(ctx context.Context, _ string, _ []string, step string, operands ...string) *exec.Cmd {
+func (f *fakeDocker) tool(ctx context.Context, _ string, env []string, step string, operands ...string) *exec.Cmd {
 	f.steps = append(f.steps, step)
+	if f.envs == nil {
+		f.envs = map[string][]string{}
+	}
+	f.envs[step] = env
 	if f.onStep != nil {
 		f.onStep(step)
 	}
 	sh := func(script string, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "sh", append([]string{"-c", script, "sh"}, args...)...)
 	}
+	if step == f.broken {
+		return exec.CommandContext(ctx, "/no-such-docker")
+	}
 	switch step {
 	case stepPlatform:
-		return sh(`printf '%s\n' "$1"`, cmp.Or(f.platform, "linux/arm64"))
+		return sh(cmp.Or(f.platform, "echo linux/arm64"))
 	case stepInspect:
 		if f.inspect != "" {
 			return sh(f.inspect)
@@ -109,21 +114,24 @@ func (f *fakeDocker) tool(ctx context.Context, _ string, _ []string, step string
 		if !ok {
 			return sh(`echo "Error response from daemon: No such image: $1" >&2; exit 1`, operands[0])
 		}
-		return sh(`printf '%s {"tool-image.key":"%s"}\n' "$1" "$2"`, cmp.Or(f.platform, "linux/arm64"), key)
+		return sh(`printf 'linux/arm64 {"tool-image.key":"%s"}\n' "$1"`, key)
 	case stepBuild:
 		f.args = operands
-		script := cmp.Or(f.build, "true")
 		if (f.build == "" && !f.lose) || f.appear {
+			var tag, key string
 			for _, a := range operands {
-				if ref, ok := strings.CutPrefix(a, "--tag="+imagePrefix); ok {
-					_, key, _ := strings.Cut(ref, ":")
-					f.images[imagePrefix+ref] = key
+				if v, ok := strings.CutPrefix(a, "--tag="); ok {
+					tag = v
+				}
+				if v, ok := strings.CutPrefix(a, "--label="+keyLabel+"="); ok {
+					key = v
 				}
 			}
+			f.images[tag] = key
 		}
-		return sh("cat >/dev/null; " + script)
+		return sh("cat >/dev/null; " + cmp.Or(f.build, "true"))
 	case stepRemove:
-		f.args = operands
+		f.args = append(f.args, operands...)
 		return sh(cmp.Or(f.remove, "true"))
 	}
 	panic(step)
@@ -144,6 +152,8 @@ const (
 		"FROM alpine:3@sha256:0 AS go_tools\nCOPY --from=builder /out/ /usr/local/bin/\n"
 	testCompose = "services:\n  go_tool_runner:\n    pull_policy: build\n    build:\n      context: ./tmp/run-via-make\n" +
 		"      dockerfile: docker/Dockerfile\n      target: go_tools\n      secrets: [github_token]\n" +
+		"  node_tool_runner:\n    pull_policy: build\n    build:\n      context: ./tmp/run-via-make\n" +
+		"      dockerfile: docker/Dockerfile\n      target: builder\n" +
 		"secrets:\n  github_token:\n    environment: GITHUB_TOKEN\n"
 )
 
