@@ -124,7 +124,7 @@
 
 - network は、その worktree の compose project のものである。`/submit-pr` の Step 10 のコマンドで、「merge 可」の前と、片付けのときに
   消す。container がつながっているものは残る。他の窓の分まで消す prune はしない。
-- `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を閉じたときで、よそへ
+- `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を /compact したか閉じたときで、よそへ
   移ったときではない。よそへ写したものは読まれない。統括は、そのディレクトリが空になってから worktree を外す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
