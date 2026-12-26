@@ -337,7 +337,7 @@ func Test_run(t *testing.T) {
 			})
 		}
 
-		// 番兵の原因になった違反と、もう片方の環境の違反を、番兵で打ち切る前に出す。
+		// 打ち切りの原因になった違反と、その前に見つけた違反を、エラーで打ち切る前に出す。
 		hidden := map[string]struct {
 			mutate  func(map[string]string)
 			want    error
@@ -375,18 +375,19 @@ func Test_run(t *testing.T) {
 				want:    errInvalidTOML,
 				wantOut: "  .codex/agents/reviewer.toml\n    :0  エージェントの宣言に `developer_instructions` がありません",
 			},
-			"同じ環境の先の文書に誤った target が在り、後の文書の名指す見出しの文書が読めない": {
+			"先の文書と同じ文書の先の行に誤った target が在り、名指す見出しの文書が読めない": {
 				mutate: func(f map[string]string) {
 					f[".claude/skills/commit/SKILL.md"] = "`make no-such`\n"
-					f[".claude/skills/commit/references/a.md"] = "`references/b.md` の `## 無い`\n"
+					f[".claude/skills/commit/references/a.md"] = "`make no-other`\n`references/b.md` の `## 無い`\n"
 					f[".claude/skills/commit/references/b.md/.keep"] = ""
 				},
-				want:    syscall.EISDIR,
-				wantOut: "  .claude/skills/commit/SKILL.md\n    :1  存在しない make ターゲットを参照しています: `make no-such`",
+				want: syscall.EISDIR,
+				wantOut: "  .claude/skills/commit/SKILL.md\n    :1  存在しない make ターゲットを参照しています: `make no-such`\n\n" +
+					"  .claude/skills/commit/references/a.md\n    :1  存在しない make ターゲットを参照しています: `make no-other`",
 			},
 		}
 		for name, tt := range hidden {
-			t.Run(name+"なら、番兵で返す前に違反を出す", func(t *testing.T) {
+			t.Run(name+"なら、エラーで返す前に違反を出す", func(t *testing.T) {
 				t.Parallel()
 				files := soundRepo()
 				tt.mutate(files)
@@ -648,17 +649,19 @@ func Test_checkTree(t *testing.T) {
 		})
 
 		// SKILL.md は節の読み取りが先に開くので、文書の読み取りの失敗はほかの文書で確かめる。
-		t.Run("SKILL.md のほかの文書が読めなければ、飛ばさずにパスを添えてエラーを返す", func(t *testing.T) {
+		t.Run("SKILL.md のほかの文書が読めなければ、先の文書の違反と、パスを添えたエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{
 				".claude/skills/commit/SKILL.md":        "`/commit`\n",
-				".claude/skills/commit/references/a.md": "`/commit`\n",
+				".claude/skills/commit/references/a.md": "`make no-such`\n",
 			})
 			link := filepath.Join(root, ".claude", "skills", "commit", "references", "broken.md")
 			require.NoError(t, os.Symlink(filepath.Join(root, "無い.md"), link))
-			_, _, _, err := checkTree(root, claudeTree, skills, map[string]bool{}, targets)
+			findings, _, _, err := checkTree(root, claudeTree, skills, map[string]bool{}, targets)
 			require.ErrorIs(t, err, fs.ErrNotExist)
-			assert.ErrorContains(t, err, "broken.md")
+			require.ErrorContains(t, err, "broken.md")
+			require.Len(t, findings, 1)
+			assert.Equal(t, ".claude/skills/commit/references/a.md", findings[0].File)
 		})
 	})
 }
