@@ -3,7 +3,7 @@ name: Terraform Gates
 run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 # check-triggers-title:end
 
-# 同じ make を .lefthook.yaml の pre-commit も呼ぶ。検査の定義は .makefiles/terraform/ だけが持つ。
+# 検査の定義は .makefiles/terraform/ だけが持つ。
 
 on:
   # check-triggers:begin

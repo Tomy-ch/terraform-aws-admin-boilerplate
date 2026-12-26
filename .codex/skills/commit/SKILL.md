@@ -10,11 +10,13 @@ Read the options supplied with `$commit`.
 
 This command analyzes uncommitted changes in the working tree and produces one or more git commits with appropriate granularity and the project's prefix convention. All commit messages are in Japanese, per `AGENTS.md`.
 
-This command intentionally bypasses lefthook on every commit (`git commit --no-verify`) so that pre-commit checks (`make actions-lint` / `make md-lint` / `make go-test`, and others) do not fire N times during multi-commit splits. Instead, after all commits succeed, Step 6 runs the whole pre-commit hook once via `lefthook run pre-commit --force` plus `make ai-go-fmt` as a single verification pass. The `--force` flag is what makes this work: after this command stages and commits everything the working tree is clean, so a bare `lefthook run pre-commit` would skip every command ("no matching staged files") — `--force` runs the hook anyway. Driving the real hook keeps the gate in sync with `.lefthook.yaml` and runs the commands in parallel.
+This command runs no checks. CI runs them. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
+
+The only check that `git commit` starts is the message check (`commit-msg` in `.lefthook.yaml`). The hook starts its tool in a container by default. In a window that runs tools on the host, prefix the command: `RUNNER_MODE=host git commit`.
 
 ## Step 0. Auto-format
 
-Run `make ai-go-fmt` once at the very start to absorb formatting fixes. This removes the most common source of noise from the subsequent diff inspection and reduces the chance the Step 6 verification fails on pure formatting.
+Run `make ai-go-fmt` once at the very start to absorb formatting fixes. This removes the most common source of noise from the subsequent diff inspection.
 
 ```sh
 make ai-go-fmt
@@ -73,7 +75,7 @@ gh pr view --json number,state,mergedAt,baseRefName,headRefName,url 2>/dev/null
 Interpret the result:
 
 - **No PR found, or `gh` unavailable** → continue normally (no action).
-- **`state` is `OPEN`** → normal "existing PR branch" case. Continue; Step 7 already enforces the ask-before-push rule for PR branches.
+- **`state` is `OPEN`** → normal "existing PR branch" case. Continue; Step 6 already enforces the ask-before-push rule for PR branches.
 - **`state` is `MERGED`** (or `mergedAt` is non-null) → STOP before committing and ask the user about cutting a new branch from the (latest) base:
   - Question: 「現在のブランチ `<headRefName>` は PR #`<number>` が既にマージ済みです。このままコミットすると、base に流れない死んだブランチに積み増しになります。新しいブランチを切って作業しますか？」
   - Options:
@@ -89,8 +91,6 @@ Interpret the result:
       The base here is the **current** active release line, which `make base-branch` resolves from `origin`'s live state — not the merged PR's `baseRefName`. That field records the line the old work merged into, and a release line may well have opened since; branching off it would start the new work one generation behind. This is also why `gh repo view --json defaultBranchRef` is not the answer: the GitHub default branch lags behind the active line too. Note that `git switch -c … origin/release/*` sets the new branch's upstream to the **protected** base, so the eventual push must use an explicit refspec (`git push -u origin <new-branch>`), never a bare `git push` (which would target the protected base). The uncommitted working-tree changes carry over to the new branch; capture ORIGINAL_HEAD again on the new branch before continuing with Step 2. **Exception:** under `--dry-run`, do not switch branches — only surface the warning and the recommended command, then proceed with the dry-run proposal.
     - 「このブランチのまま続ける」 — the user accepts committing on the merged branch; continue on the current branch.
 - **`state` is `CLOSED`** (closed without merge) → not blocked, but note it to the user once (the branch's PR was closed) and continue.
-
-Read `.lefthook.yaml` (if present) and extract the list of `pre-commit:` command entries. The list is displayed in Step 4 so the user knows what is being skipped during the split; Step 6 then re-runs the whole hook via `lefthook run pre-commit --force`. If `.lefthook.yaml` is absent, note that and continue (Step 6 will fall back to running only `make ai-go-fmt`).
 
 Parse the invocation options:
 
@@ -178,22 +178,6 @@ Build a list of proposed commits with appropriate granularity. Each item:
 - **`Docs:` is standalone by default.** Exception: when documentation is part of a new feature (e.g., a README added alongside a new package), they may co-locate.
 - **One prefix per commit.** If you feel the urge to write two, the grouping is wrong.
 
-### Lefthook notice
-
-Along with the grouping proposal, display the lefthook commands that will be **skipped** during the commit phase but **re-run together in Step 6** via `lefthook run pre-commit --force` as a verification gate. Read them dynamically from `.lefthook.yaml` (the list is configuration, not hardcoded).
-**Show only the shape of the output** — an example that copies the contents goes stale silently on the day `.lefthook.yaml` grows:
-
-```txt
-This command will run `git commit --no-verify` on every commit.
-The following lefthook pre-commit commands will be SKIPPED during commits but
-re-run together in Step 6 via `lefthook run pre-commit --force` after all commits succeed:
-  - <name>            (<run>)
-  - …（`.lefthook.yaml` の `pre-commit.commands.*` をすべて、宣言順に）
-Plus `make go-fmt` as a final formatting pass.
-```
-
-**Do not hand-copy the list.** When `.lefthook.yaml` grows, a copied list goes stale silently.
-
 ### Confirmation
 
 Confirm the proposal in conversation:
@@ -214,8 +198,7 @@ For a group taken from working-tree files, stage by name as shown below. When co
 git add path/to/file1 path/to/file2
 
 # HEREDOC is required (preserves the title / blank line / body / footer layout).
-# --no-verify is intentional: lefthook is bypassed by design (see Step 4 notice).
-git commit --no-verify -m "$(cat <<'EOF'
+git commit -m "$(cat <<'EOF'
 <Prefix>: <short Japanese title>
 
 <Optional body: what changed and why>
@@ -233,13 +216,14 @@ EOF
 - **`Co-Authored-By` footer**: Required. `Codex <model> <noreply@openai.com>`, where `<model>` is the identity of the model actually executing the commit, as the harness states it — never guessed. Do not write a version number into this file: it would be the same fact in two places, and the copy nobody re-reads is the one that goes stale.
 - **`Refs:` footer (review-applied commits only)**: when a commit applies a finding from `$impl-review` or `$test-review`, say which finding in the body. Omit it for ordinary commits.
 - **HEREDOC**: Required (keeps the title + blank line + body + footer layout intact).
-- **`--no-verify`**: Required for every commit produced by this command. This is an explicit, command-scoped carve-out from the project-wide rule; the rationale is documented in Step 4 (lefthook is run once manually before push, not N times during the split).
 - **Never use `-a`, `git add -A`, or `git add .`.** Always stage files by name (avoids sweeping in `.env` or credentials).
 - **`--no-gpg-sign` and `--amend` remain prohibited**. Make corrections in a new commit.
 
 ### Error handling
 
-If `git add` or `git commit` fails for any group (file-path typo, mid-operation state that slipped through pre-flight, GPG signing failure, etc.):
+If the message check rejects the message, no commit is created. Fix the message and run the same `git commit` again. Do not bypass the check with `--no-verify`.
+
+If `git add` or `git commit` fails for any group for another reason (file-path typo, mid-operation state that slipped through pre-flight, GPG signing failure, etc.):
 
 1. Stop further commits immediately. Do not continue with the next group.
 2. Report to the user:
@@ -253,62 +237,15 @@ If `git add` or `git commit` fails for any group (file-path typo, mid-operation 
      - 「そのまま残して停止する」 — keep the partial commits and hand control back to the user
 4. If the user chooses rollback, have the user run `git reset --mixed <ORIGINAL_HEAD>` and confirm with `git status` and `git log --oneline -n 3`. Never use `--hard`.
 
-## Step 6. Verification
-
-After all commits succeed, run the full lefthook `pre-commit` hook once with `lefthook run pre-commit --force`, then `make ai-go-fmt` as a final formatting pass. The `--force` flag is essential: the commits were made with `--no-verify` and the working tree is now clean, so a bare `lefthook run pre-commit` skips every command ("no matching staged files"); `--force` runs the whole hook regardless of staging. Driving the real hook (instead of a hand-enumerated command list) keeps this gate in sync with `.lefthook.yaml` — newly added `pre-commit` commands are picked up automatically — and lefthook runs them in parallel (`parallel: true`), which is much faster than a sequential re-run.
-
-`lefthook run pre-commit --force` runs the `pre-commit.commands.*` of `.lefthook.yaml` as they are,
-in parallel. **Do not replace it with a hand-enumerated list** — if you do, newly added checks
-silently drop out of the verification run through this skill.
-
-**The hook is not a substitute for CI** (ADR-0501 decision 26). Passing here is not evidence that CI passes.
-`.lefthook.yaml` holds only "the first stage that keeps a broken state from reaching CI".
-
-### Procedure
-
-1. Run `lefthook run pre-commit --force`. It executes every command under `pre-commit.commands.*` against the working tree (which reflects the committed state) and exits non-zero if any command fails. If `.lefthook.yaml` is absent or `lefthook` is not installed, skip to step 3 (run only `make ai-go-fmt`) and note it.
-2. Read lefthook's per-command summary — it lists each command with ✔️ / ❌ and a timing.
-3. Run `make ai-go-fmt`. If it modifies any tracked file, surface the diff to the user — it indicates the committed state was not fully formatted, and the user must decide whether to stage and commit those fixes.
-4. Summarize the outcome to the user: lefthook's pass/fail summary (or the note that lefthook was unavailable) plus whether `make ai-go-fmt` produced changes. Name in the report each command lefthook failed — writing only "verification passed" erases what actually passed.
-5. If `lefthook run pre-commit --force` exits non-zero (any command failed), report the failing command (from lefthook's summary) and stop. Do NOT roll back commits — the failure is informational; the user decides whether to add fix-up commits. Tell the user explicitly:
-
-   ```txt
-   検証で失敗があります。push 前に修正してください。
-   失敗したコマンド: <lefthook が ❌ を出したコマンド名>
-   ```
-
-6. If lefthook passes and `make ai-go-fmt` produced no changes, proceed to Step 7.
-
-> The repo's `pre-commit` commands are whole-repo `make` targets, so `--force` (which feeds an empty / `{all_files}` set) runs them correctly. If a future command relies on the `{staged_files}` template, revisit this — `--force` would pass it no files.
-
-### Skipping verification
-
-If the user passes `--no-verify` to `$commit` itself, skip this step entirely and note it in the Step 7 report. The default behavior is to run verification.
-
-## Step 7. Push Policy and Final Reminder
+## Step 6. Push Policy and Final Reminder
 
 - **Do not auto-push** (per `AGENTS.md` git rules).
-- After Step 6 finishes (whether all checks passed or not), report to the user. The template depends on the verification outcome:
-
-  When all checks passed:
+- Report the number of commits and their list (`git log --oneline <ORIGINAL_HEAD>..HEAD`):
 
   ```txt
-  N 件のコミットを作成し、検証コマンドも全て成功しました。
+  N 件のコミットを作成しました。
+  <git log --oneline の出力>
   push する場合は $submit-pr で送信先を確認してください。
-  ```
-
-  When some checks failed:
-
-  ```txt
-  N 件のコミットを作成しましたが、Step 6 の検証で失敗があります。
-  失敗内容を修正してから push してください。
-  ```
-
-  When verification was skipped (explicit skip):
-
-  ```txt
-  N 件のコミットを作成しました（検証はスキップしました）。
-  push 前に手動で動作確認してください。
   ```
 
 - When working on an existing PR branch, follow `AGENTS.md` and ask before pushing:
@@ -321,18 +258,15 @@ If the user passes `--no-verify` to `$commit` itself, skip this step entirely an
 - ❌ `--no-gpg-sign` / `--amend`
 - ❌ `git add -A` / `git add .` / `git commit -a` (always name files explicitly)
 - ❌ Mixing multiple prefixes in one commit
-- ❌ Committing without `--no-verify` (would run lefthook N times)
+- ❌ `--no-verify`
 - ✅ Japanese commit messages
 - ✅ HEREDOC for the message
 - ✅ `Co-Authored-By` footer
-- ✅ `--no-verify` on every commit produced by this command
 - ✅ Stage only the files in the current group
 - ✅ `make ai-go-fmt` once at Step 0 before inspection
 - ✅ Capture `ORIGINAL_HEAD` at Step 1 for safe rollback
 - ✅ At Step 1, detect a current branch whose PR is already merged (`gh pr view`) and recommend cutting a fresh branch from the base before committing (degrade gracefully when `gh` is unavailable)
 - ✅ On failure, propose `git reset --mixed <ORIGINAL_HEAD>` in conversation
-- ✅ Step 6 runs the whole pre-commit hook via `lefthook run pre-commit --force` + `make ai-go-fmt`
-- ✅ Always pass `--force` to `lefthook run pre-commit` in Step 6 — without it, lefthook skips every command against the now-clean post-commit tree
 
 ## Checklist
 
@@ -344,12 +278,10 @@ Before reporting completion, confirm:
 - [ ] Checked whether the current branch's PR is already merged; if so, recommended cutting a fresh branch (and acted on the user's choice)
 - [ ] Repository was not mid-merge / mid-rebase / mid-cherry-pick
 - [ ] The user approved the proposed grouping (unless `--dry-run`)
-- [ ] Lefthook skip notice was shown to the user with the dynamic command list
 - [ ] Each commit has a single prefix
 - [ ] Each commit message is in Japanese and includes the `Co-Authored-By` footer
-- [ ] Each commit used `--no-verify` and was passed via HEREDOC
+- [ ] Each commit message was passed via HEREDOC, and no commit used `--no-verify`
 - [ ] `git add` named files explicitly (no `-A` / `.`)
 - [ ] Generated artifacts co-located with their source change
-- [ ] Step 6 verification ran `lefthook run pre-commit --force` plus `make ai-go-fmt` (or fell back to `make ai-go-fmt` when lefthook / `.lefthook.yaml` was unavailable)
-- [ ] Verification results (OK / FAIL / no changes) were surfaced to the user
+- [ ] The number of commits and their list were reported to the user
 - [ ] No automatic push was performed

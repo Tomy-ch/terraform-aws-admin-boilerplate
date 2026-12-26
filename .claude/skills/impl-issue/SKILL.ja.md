@@ -543,12 +543,7 @@ make ai-pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
 
 ## 手順 6 —— 手元のゲート
 
-`make ai-go-fmt`、そのあと `lefthook run pre-commit --force`。これが `.lefthook.yaml` の
-`pre-commit` を全部並列で回す —— **手で列挙した一覧に置き換えない**。置き換えると、新しく足された
-検査がこの経路から静かに落ちる。
-
-summary の `🥊` は失敗である（バナーの絵文字と同じなので取り違える）。パイプで受けると終了コードが
-消えるので、判定は summary の記号か、パイプ無しの終了コードで読む（`repo-ops` §9）。
+`make ai-go-fmt` が `scripts/` の Go を整形する。この手順は検査を走らせない。検査は CI が走らせる。検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。
 
 ローカルで走らせなかったものがあるなら、**PR にそう書く**。沈黙は「検証済み」と読まれる。
 

@@ -175,7 +175,7 @@ In addition, the AWS Provider schema changes with the version. Guessing an argum
 
 24. Infracost is used to visualize cost differences, and is not an absolute condition for refusing deployment. It is treated as detection of unintended high-cost resources and as review support.
 25. The documentation terraform-docs generates is not a quality assurance mechanism of this repository. Do not maintain generatable documentation by hand as a duplicate.
-26. Local git hooks are placed for fast feedback and are not a substitute for CI. CI owns enforcement (ADR-0601).
+26. The checks placed in local git hooks are limited to what is too late to find after a push: a secret or a widened suppression of its scan, a commit message whose fix requires rewriting history, and a workflow that starts running before CI fails it (an unpinned action, a job without an outbound restriction, widened permissions or token exposure). Other checks are not placed in hooks. Hooks are not a substitute for CI. CI owns enforcement (ADR-0601).
 27. Do not implement complex expressions by guessing alone. Evaluate them with `terraform console`.
 
 ### Required runs on change

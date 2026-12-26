@@ -3,11 +3,9 @@ name: Commitlint
 run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 # check-triggers-title:end
 
-# commitlint is reachable from exactly one place, the lefthook `commit-msg` hook, and the
-# repository's own commit workflow bypasses it: commits are split with `--no-verify`, and the
-# single verification pass that follows is `lefthook run pre-commit`, which by definition does
-# not run a `commit-msg` command. A message that took that route was checked by nothing before
-# it reached the base branch, so the PR's commit range is checked here.
+# The local hooks check the message too (`commit-msg` and `pre-push` in .lefthook.yaml), but a clone
+# without them, `--no-verify` and commits made on GitHub reach the base branch unchecked, so the PR's
+# commit range is checked here.
 #
 # Merge commits are not the concern. commitlint's defaultIgnores drops both `Merge pull
 # request #N ...` and the `Merge remote-tracking branch 'origin/release/vX.Y.0' into ...` a

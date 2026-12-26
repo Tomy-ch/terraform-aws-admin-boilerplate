@@ -4,10 +4,10 @@
 ## make setup-host-tools-install が mise.toml の版で入れる。
 
 .PHONY: node-tools-lock ## docker/tools/node の lockfile を package.json から作り直す
-.PHONY: node-tools-lock-check ## docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI/hook用）
+.PHONY: node-tools-lock-check ## docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI用）
 .PHONY: node-tools-image-check ## node_tools のイメージを組み、pnpm の照合と lockfile の frozen install を実際に通す
 .PHONY: pin-pnpm-resolve ## mise.toml の pnpm の版と配布物の sha256 を Dockerfile へ書く
-.PHONY: pin-pnpm-check ## Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用）
+.PHONY: pin-pnpm-check ## Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI用）
 
 node-tools-lock:
 	@pnpm -C $(NODE_TOOLS_DIR) install --lockfile-only

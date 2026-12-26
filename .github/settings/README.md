@@ -9,7 +9,7 @@ The protection settings —— `rulesets/`, `environments.json`, `private-vulner
 | Operation | make | What it rewrites | Who |
 | --- | --- | --- | --- |
 | Generate | `repo-settings-apply` | The generated region of the ruleset declarations ("rulesets/"), `on.push.branches` of the apply workflow, and the lines carrying the marker `# branch-set: <set>` | Anyone |
-| Declaration consistency | `repo-settings-check` | Nothing | CI (required) and pre-commit |
+| Declaration consistency | `repo-settings-check` | Nothing | CI (required) |
 | Reconcile | `repo-settings-drift` | Nothing (GET only) | A person, locally (anyone) |
 | Apply | `setup-branch-protection-apply` / `setup-environments-apply` / `setup-vulnerability-reporting-apply` | GitHub rulesets / environments / Private Vulnerability Reporting | A person holding administrator credentials |
 | Create a deploy branch | `setup-deploy-branch-create DEPLOY_ENV=<env>` | A GitHub branch (creates the env's deploy branch from the head of the default branch; fails if it exists) | A person holding administrator credentials (once, in step 4 of [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md)) |

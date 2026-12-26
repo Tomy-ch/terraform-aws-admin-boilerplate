@@ -17,7 +17,7 @@ pin-actions-check:
 	@$(call RUN_SCRIPT,toolchain/pin-actions,check)
 
 .PHONY: pin-runners-apply ## .github/runners-pin.toml を各 workflow の runs-on へ反映
-.PHONY: pin-runners-check ## runs-on が宣言通り固定済みか検証（書き換えなし・CI/hook用）
+.PHONY: pin-runners-check ## runs-on が宣言通り固定済みか検証（書き換えなし・CI用）
 
 pin-runners-apply:
 	@$(call RUN_SCRIPT,toolchain/pin-runners,apply)
