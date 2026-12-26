@@ -44,7 +44,7 @@ at the end.
 | A worker's plan | Approve it under §2.3 |
 | A merge or promotion completes | Check the signal ledger and notify the waiting windows (§6). Confirm the issues that should close |
 | A worker reports an interrupt (the owner typed in its window) | Copy the owner's words into the ledger, check them against the other workers' assignments, and tell those affected |
-| A worker's hands are free | Hand over the next task (§2.1) |
+| A worker's hands are free | Hand over the next task (§2.1), and remove its finished worktree if one is left (`/cluster-bootstrap` §4) |
 | An instruction from the owner | If it concerns every worker, relay it to all of them in the original words and copy it into the ledger |
 
 - **Answer "what are we waiting on?" with the PR number, who carries it, and the step where it is stuck.** Before giving an inventory

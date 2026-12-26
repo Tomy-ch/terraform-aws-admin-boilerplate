@@ -151,7 +151,8 @@ gh pr checks <PR> --json name,state,link
   completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らされた worker が書く。
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して
   コメントする。
-- 合図の台帳を照らし、merge したらすぐ、渡した worker に `merge 済` を返す。worker はその返事で merge の時刻を打刻する。
+- 合図の台帳を照らし、merge したらすぐ、渡した worker に `merge 済` を返す。worker はその返事で merge の時刻を打刻し、
+  worktree の片付けを始める。報告を受けたら、worktree を外す（`/cluster-bootstrap` §4）。
   昇格の結果は別に知らせる。
 
 ## 4. 待ちの仕掛け

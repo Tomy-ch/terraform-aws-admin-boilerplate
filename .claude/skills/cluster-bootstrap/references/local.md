@@ -39,6 +39,8 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 
   - When `worktree remove` refuses with "modified or untracked files", check the contents with
     `git -C <worktree> status --short --ignored`. If all that remains is what step 4 allows to be lost, remove it with `--force`.
+  - When the removal fails halfway with "Permission denied" and only a Go module cache is left (its files are read-only), run
+    `chmod -R u+w` on that worktree's path, delete the path, then run `git -C "$ROOT" worktree prune`.
   - When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm it is an ancestor of
     the line, then delete it with `-D`.
 - When deleting a remote branch, push from a worktree close to the tip of the release line (pre-push fails from the bare
@@ -121,8 +123,9 @@ When the PR touched a file that the promotion admission reads
 
 ## Steps added to the cleanup
 
-- Delete the network of the worktree's compose project (`<worktree-name>_default`), both after `/submit-pr` (its Step 10) and
-  before the worktree is removed. Do not prune, which would also delete other windows' networks.
+- The network is the one of the worktree's compose project. Delete it with `docker network rm <worktree-name>_default`, before `merge 可`
+  and again in the cleanup if a later run made it. The command refuses while a container is attached; leave it then.
+  Do not prune, which would also delete other windows' networks.
 - Untracked tool workspaces that may remain are `.mise/` and the like.
 
 ## Stamp after the merge

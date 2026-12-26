@@ -93,7 +93,7 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 8. **When it is green, send "merge 可"** (§3). Do not merge.
 9. **When the lead answers `merge 済`**, do what `local.md` *Stamp after the merge* says, then write the hand-off comment
    (`/cluster-bootstrap` §2). Do both once per PR, at its first `merge 済`, and note it in the run record. A withdrawal that
-   crosses the merge can bring the word twice.
+   crosses the merge can bring the word twice. Then clean up the worktree (§10).
 10. **When no work is left that you can go on with, tell the lead at once**, in one line with what you wait for. A check or a
     review you started yourself is still work.
 
@@ -244,6 +244,8 @@ Add the lines that `local.md` *Lines added to the merge report* gives, in the ca
   Use the resources of `local.md` *Serial resources* from one window at a time.
 - In a session whose tool versions differ from the repository's declaration, do not run local verification; leave it to
   CI. Do not install or uninstall anything.
+- **Delete the docker networks your work made as soon as it needs them no more, at the latest before `merge 可`**, by name, as
+  `local.md` *Steps added to the cleanup* says. Never prune, and leave one that a container is attached to. A later run makes it again.
 - In the report, list the checks you ran locally separately from those left to CI. Do not write "all hooks passed".
 - What to look at before handing back the head, and the pitfalls per area, are in
   the files of `local.md` *Local files*.
@@ -295,7 +297,7 @@ follow `merge 済` (§2 step 9), before it starts the next assignment.
 
 ## 9. Returning know-how
 
-When the lead asks for collection (`/cluster-lead` §9), return it in the following form.
+When the lead asks for collection (`/cluster-lead` §9), and at each cleanup (§10), return it in the following form.
 
 - First read this skill and `references/`, and return **only what is not yet written**.
 - One to three lines per item: "location (a file name under `references/` or a SKILL.md section), fact, why, how to
@@ -305,8 +307,9 @@ When the lead asks for collection (`/cluster-lead` §9), return it in the follow
 
 ## 10. The steps before your worktree is cleaned up
 
-When you receive the lead's instruction (`/cluster-bootstrap` §4), do the following for your own worktree. The lead
-removes the worktree, and the branch where `local.md` *Workspace* says so — the worker is inside its own worktree, so it cannot remove it itself.
+Start at `merge 済` (§2 step 9) and finish before the next worktree is cut, so that no finished worktree stays. Skip it only while
+your next assignment goes on in the same worktree. In a wind-down, start at the lead's instruction. The lead
+removes the worktree, and the branch where `local.md` *Workspace* says so: a worker cannot remove the worktree it is in.
 
 1. Copy the records you want to keep (plans, review records, Codex output) to
    `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout. Do not copy bin or build artifacts.
@@ -322,8 +325,8 @@ removes the worktree, and the branch where `local.md` *Workspace* says so — th
    List in the report what remains untracked (a tool workspace, a `tmp/` you have finished copying, and so
    on).
 3. Do the steps of `local.md` *Steps added to the cleanup*.
-4. Report to the lead the state of the records, the results of the confirmation, what remains, and what you did
-   in step 3.
+4. Report to the lead the state of the records, the results of the confirmation, what remains, what you did
+   in step 3, and the know-how that the skills or the operation can use (§9).
    - The state of the records is one of two: `退避完了（<写した先>）` or `保存対象なし`. If the copy is waiting for a permission
      confirmation or failed, it is neither; report exactly that.
 5. **After reporting `退避完了` or `保存対象なし`, write nothing in that worktree and run no command there**, unless the lead

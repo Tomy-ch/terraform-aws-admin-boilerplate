@@ -39,6 +39,8 @@
 
   - `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
     確かめる。残っているのが、手順4が失ってよいとするものだけなら `--force` で外す。
+  - 外す途中で「Permission denied」で落ち、残ったのが Go の module cache だけなら（ファイルが書き込み禁止である）、その worktree の
+    パスに `chmod -R u+w` を当て、パスを消し、`git -C "$ROOT" worktree prune` を打つ。
   - `branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけのことがあるので、線の祖先であることを確かめてから
     `-D` で消す。
 - リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
@@ -119,8 +121,9 @@
 
 ## 片付けに足す段
 
-- その worktree の compose project の network（`<worktree 名>_default`）を、`/submit-pr` の後（その Step 10）と、worktree を
-  外す前に消す。他の窓の分まで消す prune はしない。
+- network は、その worktree の compose project のものである。`docker network rm <worktree 名>_default` で、「merge 可」の前に消し、
+  後の実行がまた作っていれば片付けでも消す。container がつながっている間は命令が断るので、そのまま残す。
+  他の窓の分まで消す prune はしない。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻

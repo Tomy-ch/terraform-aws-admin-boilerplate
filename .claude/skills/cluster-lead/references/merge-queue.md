@@ -168,7 +168,8 @@ locally and find what breaks in combination before merging.
 - If an umbrella issue, or an issue with follow-up work left, was closed by `Fix: #N` in a title or `Closes #N` in a
   commit body, reopen it and comment.
 - Check the signal ledger, and answer the worker who handed the PR over with `merge 済` as soon as it is merged: the worker
-  stamps the merge time on that answer. Tell it the result of a promotion separately.
+  stamps the merge time on that answer, and starts the cleanup of its worktree. On its report, remove the worktree
+  (`/cluster-bootstrap` §4). Tell it the result of a promotion separately.
 
 ## 4. Waiting mechanisms
 
