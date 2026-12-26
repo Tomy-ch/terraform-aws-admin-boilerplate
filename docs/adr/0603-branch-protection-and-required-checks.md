@@ -64,8 +64,8 @@ than in an ordinary repository.
    and the lines from which it receives changes.
 2. The readers of this declaration are the following. None of them holds the patterns itself.
 
-   - The declaration of protection settings (the target of decision 4's apply; including the targets of the rulesets per role, and the
-     required list of the ruleset of each deployment branch that has an env)
+   - The declaration of protection settings (the target of decision 4's apply; including the target of each ruleset, and the
+     list of contexts it requires)
    - The tools that resolve the change path
    - Those trigger conditions of CI that can be generated
    - The documents that state the norms for the actors doing the work
@@ -263,15 +263,15 @@ than in an ordinary repository.
     distinguish the reporting workflow, so it does not prevent a Pull Request in the same repository from reporting a context of the same name
     in its own job.
 
-### Rulesets per role and the line verification
+### A ruleset per kind of protected target, and the line verification
 
-35. Rulesets per role are layered on the protected targets.
+35. Declare one ruleset per kind of protected target, and do not layer them in the declaration. Each line prefix is one kind, and each deployment branch is one kind.
 
-    - The common ruleset imposes the rules of decisions 21–26 on all protected targets.
-    - The line ruleset requires the gate on each line. Creating a branch does not require the gate (`do_not_enforce_on_create`). The release and hotfix procedure (scripts/release/release) cuts a line from the tip of the declared base point, and that commit has no gate. Updates after creation go through the gate. At creation, the gate can be satisfied by a report of a context of the same name as in decision 34, so it does not guard by limiting the creating actor or the source of creation. Decision 31 guards the path into deployment branches.
-    - The ruleset of each deployment branch directly requires `deploy-source-check-<destination>` (decision 31) for that destination, the plan of that destination's env, and the line verification. The admission for the prd destination (decisions 43 and 44) and the admission of egress allowances for each destination (decisions 46 and 48) run inside `deploy-source-check-<destination>`, and do not add contexts. `<destination>` is the env name the declaration of decision 1 maps to that deployment branch. Each context of the source check and the plan reports only the check result of its corresponding destination.
+    - Every ruleset holds by itself all the rules its target needs: the rules of decisions 21–26 and the required status checks. That another ruleset holds a rule is no reason to omit it. Rules and values on which this ADR and the declared path of changes do not depend may differ per kind.
+    - The ruleset of each line prefix requires the gate. Creating a branch does not require the gate (`do_not_enforce_on_create`). The release and hotfix procedure (scripts/release/release) cuts a line from the tip of the declared base point, and that commit has no gate. Updates after creation go through the gate. At creation, the gate can be satisfied by a report of a context of the same name as in decision 34, so it does not guard by limiting the creating actor or the source of creation. Decision 31 guards the path into deployment branches.
+    - The ruleset of each deployment branch directly requires `deploy-source-check-<destination>` (decision 31) for that destination, the plan of that destination's env, and the line verification. The admission for the prd destination (decisions 43 and 44) and the admission of egress allowances for each destination (decisions 46 and 48) run inside `deploy-source-check-<destination>`, and do not add contexts. `<destination>` is the env name the declaration of decision 1 maps to that deployment branch. Each context of the source check and the plan reports only the check result of its corresponding destination. These are required at the creation of the branch too, and following the tip of the destination (strict) is not required (Option I).
 
-    The target of every ruleset is generated from the declaration of decision 1.
+    The target of every ruleset and the list of contexts it requires are generated: the target from the declaration of decision 1, the contexts from that declaration, the declaration of the checks (decision 17), and the names of the gate, the source check and the line verification. The check of the declaration fails when a protected target has no ruleset, when two rulesets have the same target, and when any one ruleset lacks a rule it must hold. When rulesets are split or replaced, old and new overlap in the actual state for that time only. Delete the old ones after confirming that the new ones exist as declared; the means of deletion refuses when it cannot confirm this.
 36. Every deployment branch has an env. The check of decision 31 is done by a check that the ruleset of a deployment branch that has an env requires,
     so a deployment branch without an env has no place to impose it. The check of the declaration (decision 1) fails
     a deployment branch without an env.
@@ -464,15 +464,19 @@ the merge queue event, and the line verification (decision 38) and the admission
 Until a retake run is created from the push, the earlier success is counted, and if the workflow does not start, it remains. CI needs permission to re-run or to write
 statuses.
 
+### Option L: Layer a common ruleset and a line ruleset over the targets
+
+The shared rules are written once, and the number of rulesets is small. But relaxing a rule for one kind of branch alone requires first taking it out of the common ruleset, and what one branch is subject to is known only by reading several rulesets together.
+
 ### Evaluation
 
-| Axis | Option A: directly in each place | Option B: admin console | Option C: prescribe format | Option D: CI applies with an App | Option E: workflow_run gate | Option F: gate calls reusable workflows | Option G: only split rulesets | Option H: no line verification | Adopted |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | Low (holes in protection arise) | Low (no history and no review) | Medium | Low (a key that can remove protection is placed in CI) | Medium | High | High | Low | High |
-| Testability | Low (drift cannot be detected) | Low (nothing to check) | Medium (only the form can be checked) | High | Low (not reported cannot be told from delayed) | High | High | High | High |
-| Contract Clarity | Medium | Low | Low (passing the check diverges from the goal) | High | Medium | High | Medium | Medium | High |
-| Scope Control | High | High | Low (rules keep growing) | Medium (managing the App and key is added) | Medium | Low (the calls and their reconciliation keep growing with the checks) | High | High | High |
-| Cognitive Load | Low | Low | High (more attention to form) | Medium | Medium | High (one run of 55 jobs) | Low | Low | Low |
+| Axis | Option A: directly in each place | Option B: admin console | Option C: prescribe format | Option D: CI applies with an App | Option E: workflow_run gate | Option F: gate calls reusable workflows | Option G: only split rulesets | Option H: no line verification | Option L: layered rulesets | Adopted |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Security | Low (holes in protection arise) | Low (no history and no review) | Medium | Low (a key that can remove protection is placed in CI) | Medium | High | High | Low | High | High |
+| Testability | Low (drift cannot be detected) | Low (nothing to check) | Medium (only the form can be checked) | High | Low (not reported cannot be told from delayed) | High | High | High | High | High |
+| Contract Clarity | Medium | Low | Low (passing the check diverges from the goal) | High | Medium | High | Medium | Medium | Medium (several rulesets must be read together) | High |
+| Scope Control | High | High | Low (rules keep growing) | Medium (managing the App and key is added) | Medium | Low (the calls and their reconciliation keep growing with the checks) | High | High | Medium (a change to the common rules reaches every protected target) | High |
+| Cognitive Load | Low | Low | High (more attention to form) | Medium | Medium | High (one run of 55 jobs) | Low | Low | Medium | Low |
 
 ## What is deliberately given up
 
@@ -486,6 +490,7 @@ statuses.
 - Re-running all checks in a promotion Pull Request (replaced by the line verification)
 - The gate not occupying a runner while it waits
 - A re-run of a check's run changing the gate's judgment without re-running the gate
+- Writing a rule shared by all protected targets in one place (decision 35; the check of the declaration catches an omission)
 
 ## Guarantee scope
 
@@ -548,9 +553,12 @@ statuses.
   the 2-minute boundary, a change of the head or the base right before passing (including a base changed and changed back), the wait until the change of the base appears in the history and its 5-minute boundary, several runs and attempts of the same workflow (the latest attempt of the newest run is used), and the wait on the rate limit.
   The runs API and the clock are replaced
 - Static Analysis (make check-triggers-check): the trigger conditions and the run title of each check's workflow match those generated from the declaration
-- Static Analysis (make repo-settings-check): the target of each ruleset is generated from the declaration. The target of the common ruleset
-  is the whole set of protected targets. For each deployment branch that has an env there is exactly one ruleset, and its required is
-  the generated list
+- Static Analysis (make repo-settings-check): the target of each ruleset is generated from the declaration. For each line prefix and each deployment branch
+  there is exactly one ruleset, and the targets of all rulesets together are the whole set of protected targets. The contexts each ruleset
+  requires are the generated list. Every ruleset holds the rules of decisions 21–26 and the required status checks, writes an empty exclusion
+  list, and, on whether they apply at creation, holds the value decision 35 sets for its kind
+- Unit Test (scripts/repo/repo-settings): the deletion of a ruleset absent from the declaration sends no request when a declared ruleset is
+  missing or duplicated, differs in anything but the number of approvers, or its bypass list cannot be read (decision 35)
 - Reconciliation check: for each ruleset, there is no difference between the declaration and the actual state. No ruleset absent from the declaration exists
 - Static Analysis: no bypass list exists in the declaration (decision 22)
 - Static Analysis: in the environment declaration, administrator bypass of protection is disabled (decisions 4 and 22)
@@ -559,7 +567,7 @@ statuses.
   the paired apply environment of an approval environment is in the declaration, and the kind of deployment branch policy is the same (decision 49)
 - Reconciliation check (make repo-settings-drift): the set of approver IDs is exactly the one owner, and prevention of self-review is disabled. Other environments have
   no approvers. It fails if the owner is not a personal account (decision 49; the Unit Test is scripts/repo/repo-settings)
-- Static Analysis: each setting decision 23 lists, and the requirement for review by a code owner, exist in the declaration, and the declared number of approvers is 1 or more (decision 21)
+- Static Analysis: each setting decision 23 lists, and the requirement for review by a code owner, exist in every ruleset of the declaration, and the declared number of approvers is 1 or more (decision 21)
 - The required check `deploy-source-check-<destination>` for each destination, using the declaration and code of that destination's base commit, checks that the default branch is one of the declared lines, that the head is reachable from the default branch, and that the tree of the merge result matches the head's tree (decisions 31 and 35).
 - A Unit Test (`scripts/repo/repo-settings`) confirms that line verification runs of the head commit whose triggering event is not push, whose branch is not a line, whose workflow file differs, whose attempt is not the latest, whose conclusion is not success, whose line verification job was skipped or failed, or with zero runs, are none counted as success and fail, and that a page that cannot be read in full fails. It confirms that the confirmation after a promotion merge fails when a check with a required name comes from a file other than the expected workflow file. It confirms that the check of the declaration fails a deployment branch without an env (decisions 31 and 36).
 - A Unit Test (`scripts/release/promotion-order`) confirms, per predecessor, the second parent of the tip merge commit and the match of trees, exactly one apply run, completion of the latest attempt, and one success each of the jobs of both roots, and confirms that it succeeds when one predecessor holds and fails when none holds or the responses cannot be read in full. It includes runs of other commits, incomplete attempts, missing and duplicate jobs, zero and two or more runs, pages that cannot be read in full, the tip moving and re-runs during the judgment, a tip whose tree matches but which is not the second parent, and the cases where one predecessor cannot be read and the other holds and does not hold (decision 43).
@@ -621,6 +629,6 @@ statuses.
 - When it is documented that workflow_run jobs or statuses attached through the API are counted in the required judgment
 - When merge queues or the `workflows` rule become available in this repository
 - When a means of `integration_id` that can distinguish the reporting workflow becomes available
-- When the number of plans the line ruleset's gate waits for increases and the wait becomes long
+- When the number of plans the gate of the lines waits for increases and the wait becomes long
 - When the configurations of both develop and staging diverge from prd, and the success of a predecessor's apply no longer indicates the prospects of prd's apply (decision 43)
 - When apply comes to leave each root's success as a record the admission can read (how decision 46 reads the evidence)
