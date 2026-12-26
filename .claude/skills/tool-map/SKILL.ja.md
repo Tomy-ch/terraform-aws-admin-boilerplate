@@ -174,5 +174,5 @@ make ai-md-lint MD_GLOBS=<output path>
 - [ ] 文書にした規則に沿って依存を検出した（自己参照を除き、壊れた辺を記録した）
 - [ ] 報告が Summary、Inventory Tables、Dependency Graph（Mermaid）、Notes を持つ
 - [ ] 単独の項目が図の中で孤立したノードとして現れる
-- [ ] `--output=file` なら、ファイルを書き、それに `make ai-md-lint` を1回走らせ、その後に直したものを「CI で確かめる」と報告した
+- [ ] `--output=file` なら、ファイルを書き、それに `make ai-md-lint` を1回走らせ、その後に直したものを「CI で確かめる」と報告した（`tmp/` の下なら、lint していないと報告した）
 - [ ] `--output=file` なら、確かめた出力先の外のパスを変えていない

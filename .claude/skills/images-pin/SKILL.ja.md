@@ -122,7 +122,7 @@ lockfile からすべての `FROM` / compose の `image:` を pin する（熟�
 make ai-pin-images-check     # FROM + compose image: match lockfile (network-free)
 ```
 
-OK / FAIL を報告する。Dockerfile を変えたなら、`docker-lint` は CI に任せ（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）、「CI で確かめる」と報告する。compose のファイルは見ない。失敗しても自動で巻き戻さない —— ユーザーが決める。
+OK / FAIL を報告する。`docker-lint` は CI に任せ（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）、「CI で確かめる」と報告する。失敗しても自動で巻き戻さない —— ユーザーが決める。
 
 ### 6. 最後の報告
 
@@ -147,7 +147,7 @@ OK / FAIL を報告する。Dockerfile を変えたなら、`docker-lint` は CI
 - [ ] `make pin-images-resolve PIN_IMAGES_MIN_AGE_DAYS=<N>` を走らせた。rule 2 で保留したイメージを理由つきで書き留めた。rule 3 の硬い失敗は（イメージと採用可能日を）示し、押し通していない
 - [ ] rule 3 の拒否は、ユーザーが待たずにいま判断したいときだけ `/supply-chain-triage` で調べた（rule 2 の保留は設計どおり調べない）。`days=0` の bootstrap はその証拠を先に得てから行い、急ぎだけを理由にしていない
 - [ ] `make ai-pin-images-apply` を走らせた（`未登録` のエラーが無い。すべての `FROM` / compose の `image:` が lockfile に登録されている）
-- [ ] `make ai-pin-images-check` を走らせて報告し、Dockerfile を変えたなら `docker-lint` を「CI で確かめる」と報告した
+- [ ] `make ai-pin-images-check` を走らせて報告し、`docker-lint` を「CI で確かめる」と報告した
 - [ ] `FROM` / compose の `image:` の**タグ**を変えていない（digest だけ）。管理するすべての `FROM` / compose の `image:` が digest で pin され（タグだけのものが無い）、lockfile に登録されている
 - [ ] rule 2 で保留したイメージを、熟成した後の再実行のために並べた
 - [ ] commit・stage・push をしていない

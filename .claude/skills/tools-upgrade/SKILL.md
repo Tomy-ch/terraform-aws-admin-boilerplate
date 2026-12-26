@@ -156,9 +156,8 @@ make tool-cooldown-audit     # 全件を並べる。窓では落とさない
 make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
 ```
 
-`versions-check`, `go-lint` and `go-test` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as
-「CI で確かめる」. CI selects them by the changed files; an update of `providers/` alone selects none of the three, so report them as
-not applicable there.
+`versions-check`, `go-lint` and `go-test` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). CI selects
+them by the changed files (`paths` in `.github/settings/checks.json`). Report the selected ones as 「CI で確かめる」 and the others as not applicable.
 
 `gate` compares against the base ref and fails. **If the window catches something, it is working correctly.** Go back
 to §2 before writing a bypass.
@@ -191,6 +190,6 @@ the output of each gate you ran, and the gates left to CI. **Do not commit or pu
 - [ ] If an `npm:` tool was upgraded, ran `make ai-versions-apply` and `make ai-node-tools-lock`, and `make ai-node-tools-lock-check` passed
 - [ ] If a `pypi:` tool was upgraded, ran `make ai-versions-apply` and `make ai-py-lock`, and `make ai-py-lock-check` passed
 - [ ] Ran `tool-cooldown-audit` / `gate` and reported the output as is, and reported `versions-check` / `go-lint` / `go-test`
-      as 「CI で確かめる」
+      as 「CI で確かめる」 or as not applicable
 - [ ] If a bypass was written, wrote its reason and expiry
 - [ ] Did not commit / push

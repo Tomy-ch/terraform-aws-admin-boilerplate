@@ -155,7 +155,7 @@ make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
 ```
 
 `versions-check`・`go-lint`・`go-test` は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。
-「CI で確かめる」と報告する。CI は変更したファイルで検査を選ぶ。`providers/` だけの更新では3つとも選ばれないので、そのときは対象外と報告する。
+CI は変更したファイルで検査を選ぶ（`.github/settings/checks.json` の `paths`）。選ばれるものは「CI で確かめる」、ほかは対象外と報告する。
 
 `gate` は base ref と比較して落とす。**窓に捕まったなら、それは正しく働いている** —— バイパスを
 書く前に §2 へ戻る。
@@ -189,6 +189,6 @@ make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
 - [ ] `npm:` の道具を上げたなら `make ai-versions-apply` と `make ai-node-tools-lock` を走らせ、`make ai-node-tools-lock-check` が通った
 - [ ] `pypi:` の道具を上げたなら `make ai-versions-apply` と `make ai-py-lock` を走らせ、`make ai-py-lock-check` が通った
 - [ ] `tool-cooldown-audit` / `gate` を走らせて出力をそのまま報告し、`versions-check` / `go-lint` / `go-test` を
-      「CI で確かめる」と報告した
+      「CI で確かめる」か対象外と報告した
 - [ ] バイパスを書いたなら、理由と失効期限を書いた
 - [ ] commit / push をしていない

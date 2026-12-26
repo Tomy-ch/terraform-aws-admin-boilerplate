@@ -180,5 +180,5 @@ Before reporting completion, confirm:
 - [ ] Dependencies detected per the documented rules (self-refs excluded; broken edges recorded)
 - [ ] Report contains Summary, Inventory Tables, Dependency Graph (Mermaid), Notes
 - [ ] Standalone entries appear as isolated nodes in the graph
-- [ ] If `--output=file`, the file was written and `make ai-md-lint` ran once on it; what was fixed afterwards is reported as 「CI で確かめる」
+- [ ] If `--output=file`, the file was written and `make ai-md-lint` ran once on it; what was fixed afterwards is reported as 「CI で確かめる」 (for an output under `tmp/`: reported as not linted)
 - [ ] If `--output=file`, no other path outside the confirmed output was modified

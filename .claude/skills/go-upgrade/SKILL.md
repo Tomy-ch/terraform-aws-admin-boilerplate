@@ -157,7 +157,7 @@ itself — **never report through a filter that drops lines or counts**.
 
 ### 9. Report
 
-The version upgraded to, that the copies are in line, the digest state (re-pinned, or stopped at the window, and if stopped, when it passes),
+The version upgraded to, that the copies were in line at step 4, the digest state (re-pinned, or stopped at the window, and if stopped, when it passes),
 the scope of the dependency refresh if any, the verdict of each gate you ran, and the gates left to CI. **Do not commit or push** — `/commit` and `/submit-pr` are
 their owners.
 
