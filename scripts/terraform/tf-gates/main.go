@@ -3,7 +3,6 @@
 // ここが持ちます（ADR-0702 決定24・25）。
 //
 //	tf-gates dirs -base <dir> <root>...
-//	tf-gates none -base <dir> <root>...
 //	tf-gates fmt [-check] -base <dir> <root>...
 //	tf-gates init -base <dir> -data <dir> -providers <dir> -mise <file> <root>...
 //	tf-gates validate -base <dir> -data <dir> -out <dir> -canary-data <dir> -canary-work <tmp/ の下の相対パス> -canary-reference <dir> <root>...
@@ -41,7 +40,6 @@ var (
 	errUsage       = xerrors.New("引数が正しくありません")
 	errMissingRoot = xerrors.New("走査の root がありません")
 	errWalk        = xerrors.New("走査の root の下を列挙できません")
-	errTargets     = xerrors.New("対象ディレクトリがあります")
 	errDirsFailed  = xerrors.New("落ちたディレクトリがあります")
 	errCanary      = xerrors.New("canary が期待どおりではありません")
 	errTool        = toolrun.ErrTool
@@ -63,8 +61,6 @@ func run(args []string, w io.Writer, tool toolFunc, root string) error {
 	switch args[0] {
 	case "dirs":
 		return runDirs(rest, w)
-	case "none":
-		return runNone(rest, w)
 	case "fmt":
 		return runFmt(rest, w, tool)
 	case "init":
@@ -101,5 +97,5 @@ func report(err error, w io.Writer) int {
 }
 
 func exitCode(err error) int {
-	return toolrun.ExitCode(err, errFailed, errDirsFailed, errTargets, errCanary, errLock)
+	return toolrun.ExitCode(err, errFailed, errDirsFailed, errCanary, errLock)
 }

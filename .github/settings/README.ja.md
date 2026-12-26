@@ -11,16 +11,16 @@
 | 操作 | make | 書き換えるもの | 誰が |
 | --- | --- | --- | --- |
 | 生成 | `repo-settings-apply` | ruleset の宣言の生成する区間（「rulesets/」）と、apply の workflow の `on.push.branches` と、印 `# branch-set: <集合>` の行 | 誰でも |
-| 宣言の整合 | `repo-settings-check` | 無し | CI（required）と pre-commit |
+| 宣言の整合 | `repo-settings-check` | 無し | CI（required） |
 | 突合 | `repo-settings-drift` | 無し（GET のみ） | 人が手元で（誰でも） |
 | 適用 | `setup-branch-protection-apply` / `setup-environments-apply` / `setup-vulnerability-reporting-apply` | GitHub の ruleset / environment / Private Vulnerability Reporting | 管理者の資格情報を持つ人 |
 | デプロイブランチの作成 | `setup-deploy-branch-create DEPLOY_ENV=<env>` | GitHub のブランチ（env のデプロイブランチを、デフォルトブランチの先頭から作る。在れば失敗する） | 管理者の資格情報を持つ人（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 で1回） |
 | デプロイブランチの確認 | `deploy-branch-exists DEPLOY_ENV=<env>` | 無し（GET のみ。env のデプロイブランチが無ければ失敗する） | 人が手元で（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 の apply の前） |
 
-- 宣言を変える Pull Request は、merge の後に管理者が適用します。CI は保護設定を書き込みません（ADR-0603 決定30）。適用は `make setup-repo` も呼びます。
+- 宣言を変える Pull Request は、merge の後に管理者が適用します。例外は、線の required の context の改名です（「線の required の context の改名」）。CI は保護設定を書き込みません（ADR-0603 決定30）。適用は `make setup-repo` も呼びます。
 - 突合は人が手元で実行します。保護設定は人が管理者の資格情報で守るもので、CI の定期実行で重ねて見ることはしません。適用の後と、管理画面で設定が変わったと疑うときに `make repo-settings-drift` を実行し、ずれがあれば失敗します。直すのは、宣言を実態へ寄せる Pull Request か、宣言の再適用です（ADR-0601 決定13）。
 - ruleset は名前で実態と対応させます。`make setup-branch-protection-apply` は、宣言の ruleset ごとに、実在しなければ POST、ずれていれば PUT を組んで送ります。宣言に無い名前の ruleset は消さず、その名前を出すだけです。`make repo-settings-drift` はそれをずれとして報告し、人が消すか宣言へ足します。同じ名前の ruleset が実態に2件あれば、突合も適用も失敗します（適用は何も送りません）。
-- 宣言に無い ruleset は `make setup-ruleset-delete-undeclared RULESET=<名前>` で消します。名前は `make repo-settings-drift` が出した宣言に無い ruleset の名前を使います。入口は、宣言に在る名前と、名前に当たる ruleset が0件か2件以上のときは何も消さずに失敗します。管理者の資格情報で実行し、消した後に `make repo-settings-drift` で、その名前が報告されないことを確かめます。
+- 宣言に無い ruleset は `make setup-ruleset-delete-undeclared RULESET=<名前>` で消します。名前は `make repo-settings-drift` が出した宣言に無い ruleset の名前を使います。入口は、宣言に在る名前と、名前に当たる ruleset が0件か2件以上のとき、宣言の ruleset がどれも宣言どおりに実在すると確かめられないときは、何も消さずに失敗します（承認者数が少ないことでは止まりません）。管理者の資格情報で実行し、消した後に `make repo-settings-drift` で、その名前が報告されないことを確かめます。
 - 適用は、宣言に無い environment を消しません。消すと secret ごと失われるためで、突合がそれを報告し、人が消すか宣言へ足します。
 - **読み取りの権限の突合は ruleset の `bypass_actors` を見ません。** GitHub はこの値を ruleset への write 権限を持つ呼び出しにしか返しません（ADR-0603 決定6）。その権限が無ければ、突合は「対象外」と出力し、比べたことにはしません。`bypass_actors` が空であることは、宣言の側を `repo-settings-check` が見て、実態の側は管理者が自分の資格情報で `make repo-settings-drift` を実行したときに見ます。
 
@@ -55,8 +55,8 @@
 
 読み手は次のとおりです。いずれも同じ読み手（`scripts/lib/branchdecl`）を通ります。
 
-- ここから生成するもの: ruleset の宣言の include と `deploy-<branch>.json`（「rulesets/」）、environment の deployment branch policy、workflow の起動条件。apply の workflow（job の `environment:` が、`push` で起動する種別の role の `<env>-<role>` のもの。`make ci-hold-*` を走らせる lock を残す job は、同じ environment でも `workflow_dispatch` だけで起動するので数えない）の `on.push.branches` はその env のデプロイブランチ1つで、ほかの workflow は印 `# branch-set: <集合>` を持つ行を生成します（集合の一覧は [`.github/workflows/README.md`](../workflows/README.md) の「起動の方針」）。`make repo-settings-apply` が書き換え、`repo-settings-check` がずれを落とします
-- 実行時に読むもの: `scripts/release/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit の木から読む）、`scripts/repo/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make setup-deploy-branch-create`・`make deploy-branch-exists`）、`scripts/aws/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/release/base-branch`（`lines.release` と `line_version`）、`scripts/release/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
+- ここから生成するもの: ruleset の宣言の include と required の context の一覧（「rulesets/」）、environment の deployment branch policy、workflow の起動条件。apply の workflow（job の `environment:` が、`push` で起動する種別の role の `<env>-<role>` のもの。`make ci-hold-*` を走らせる lock を残す job は、同じ environment でも `workflow_dispatch` だけで起動するので数えない）の `on.push.branches` はその env のデプロイブランチ1つで、ほかの workflow は印 `# branch-set: <集合>` を持つ行を生成します（集合の一覧は [`.github/workflows/README.md`](../workflows/README.md) の「起動の方針」）。`make repo-settings-apply` が書き換え、`repo-settings-check` がずれを落とします
+- 実行時に読むもの: `scripts/release/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit と merge の結果の木から読む）、`scripts/repo/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make setup-deploy-branch-create`・`make deploy-branch-exists`）、`scripts/aws/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/release/base-branch`（`lines.release` と `line_version`）、`scripts/release/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
 
 ## environments.json
 
@@ -84,21 +84,23 @@
 
 ## rulesets/
 
-ブランチの ruleset の宣言です。役割ごとに1ファイルを置き、すべての保護対象に重ねます（ADR-0603 決定35）。ファイル名から `.json` を除いたものが ruleset の `name` で、突合は ruleset をこの名前で実態と対応させます。
+ブランチの ruleset の宣言です。保護対象の種類 —— 線の役割とデプロイブランチ —— ごとに1ファイルを置き、その対象に要るルールをすべて持たせます（ADR-0603 決定35）。2つの ruleset が同じ対象に掛かることは無いので、1つの種類を変えてもほかの種類は動きません。ファイル名から `.json` を除いたものが ruleset の `name` で、突合は ruleset をこの名前で実態と対応させます。
 
-| ファイル | 書き手 | 対象（include） | 持つルール |
+| ファイル | 対象（include） | required の context | `do_not_enforce_on_create` |
 | --- | --- | --- | --- |
-| `common.json` | 人。include の区間だけを `make repo-settings-apply` が生成する | 保護対象の全集合 | `deletion`・`non_fast_forward`・`pull_request`・`code_quality` |
-| `lines.json` | 人。include の区間だけを生成する | `env` を持たないデプロイブランチと各線（ADR-0603 決定36） | `required_status_checks`（`gate`） |
-| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | デプロイブランチ1つ | `required_status_checks`（`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`line-gate` の順） |
+| `<線の役割>.json`（`release.json`・`hotfix.json`） | その役割の線（`<接頭辞>**/*`） | `ci-gate` | `true` |
+| `<branch>.json`（デプロイブランチごとに1つ） | そのデプロイブランチ | `deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`line-gate` の順 | `false` |
 
-生成する区間と `deploy-<branch>.json` を手で書き換えると `repo-settings-check` が落ちます。それ以外の値は手で書きます。`repo-settings-check` はあわせて次を落とします。
+ファイルは人が書きます。`make repo-settings-apply` は、include と、required の context の一覧（`integration_id` を含む）の2つの区間だけを `branches.json` と `checks.json` から生成し、この区間を手で書き換えると `repo-settings-check` が落ちます。`repo-settings-check` はあわせて次を落とします。
 
-- `name` がファイル名と違う、役割が持つべきルール（`common` は `deletion`・`non_fast_forward`・`pull_request`、`lines` と `deploy-<branch>` は `required_status_checks`）が無い。`code_quality` は持つことを課さない —— ADR-0603 決定23 が緩めないとする規則に含まれず、裏側の機能を有効にしていなければ全 Pull Request の merge を止めるので（下の「`code_quality` は裏側の機能が先に報告している必要がある」）、宣言に置くかは人が決める
-- `common.json` の include が保護対象の全集合と一致しない、ほかの ruleset の include が `common.json` の include の外を含む
+- `branches.json` の線の役割かデプロイブランチに、ファイルが無い。生成器は作らない。同じ区分（線かデプロイブランチ）のファイルを写し、`name` をファイル名に直してから `make repo-settings-apply` を実行する
+- `name` がファイル名と違う、`deletion`・`non_fast_forward`・`pull_request`・`required_status_checks` のどれかが無い。`code_quality` は持つことを課さない —— ADR-0603 決定23 が緩めないとする規則に含まれず、裏側の機能を有効にしていなければ全 Pull Request の merge を止めるので（下の「`code_quality` は裏側の機能が先に報告している必要がある」）、宣言に置くかは人が決める
+- 2つの ruleset が同じ対象を持つ、すべての ruleset の対象を合わせたものが保護対象の全集合と一致しない
+- `do_not_enforce_on_create` が無いか表の値と違う、デプロイブランチの ruleset が `strict_required_status_checks_policy` を `false` と書いていない
 - `rulesets/` に、宣言の ruleset のほかの `.json` が在る（適用も突合もされず、消えたはずの保護が宣言に在るように読める）
 - `checks.json` の `plan_env` が、`env` を持つデプロイブランチの無い env を名指す（その plan がどこでも required にならない）
-- 下の各ルールの宣言内容（承認者数、bypass の列挙、`enforcement`・`target`・`exclude`、`integration_id`）の欠け
+- キーに英小文字・数字・`_` のほかの文字が在る、またはキーが重複する（検査した値と GitHub へ送る値が食い違いうる）
+- 下の各ルールの宣言内容（承認者数、bypass の列挙、`enforcement`・`target`、空と明示した `exclude`、`integration_id`）の欠け
 
 各ルールの宣言内容は次のとおりです。
 
@@ -120,8 +122,41 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 
 `make setup-branch-protection-apply` は、承認者数が宣言より少ない ruleset を宣言の値へ戻します。そのため、適用のたびに次を行います。
 
-1. GitHub の「Settings」→「Rules」→「Rulesets」で、`pull_request` のルールを持つ ruleset（`rulesets/` のうち `pull_request` を持つもの。新しく足した ruleset も含む）を開き、「Require a pull request before merging」の「Required approvals」を 0 にして保存する
+1. 適用した木で、管理者の資格情報を使い、すべての ruleset を承認者数だけ 0 にして送る。宣言のファイルは変えない。送り先は、`gh` が clone から決めるリポジトリである。適用に `REPO_SETTINGS_REPO` か `GITHUB_REPOSITORY`（両方が在れば `REPO_SETTINGS_REPO` が勝つ）で別のリポジトリを渡したなら、`{owner}/{repo}` をそれに置き換え、手順2にも同じものを渡す。出力が `rulesets/` のファイルごとに1行で、どの行も 0 で終わることを確かめる
+
+   ```sh
+   ls .github/settings/rulesets/*.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
+     id=$(gh api "repos/{owner}/{repo}/rulesets?includes_parents=false&per_page=100" \
+       --jq "[.[] | select(.name == \"$n\") | .id] | if length == 1 then .[0] else error(\"not exactly one: $n\") end") &&
+     jq "(.rules[] | select(.type == \"pull_request\") | .parameters.required_approving_review_count) = 0" "$1" |
+     gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input - \
+       --jq "[.name, (.rules[] | select(.type == \"pull_request\") | .parameters.required_approving_review_count)] | @tsv"' sh
+   ```
+
+   GitHub の画面では、各 ruleset の「Require a pull request before merging」の「Required approvals」が同じ値に当たる
 2. `make repo-settings-drift` を実行し、ずれがすべて「ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ」の下に在ることを確かめる。突合はこの例外もずれに数えて失敗で終わるので、終了コードではなく、例外の外のずれが0件であることで判断する
+
+### 線の required の context の改名
+
+線の ruleset（`release.json`・`hotfix.json`）の required の context を報告する job を改名する Pull Request は、新しい名前だけを報告します。実態の ruleset は旧い名前を required としたままなので、先に merge して後から適用することはできません。人が merge の直前に宣言を適用します。
+
+1. その Pull Request で、新しい context とほかのすべての検査を成功させ、線へのほかの merge を止める
+2. その Pull Request の木で、管理者の資格情報を使い、線の ruleset だけを差し替える。`make setup-branch-protection-apply` は使わない。その Pull Request が変えるほかの ruleset も送り、下げた承認者数も宣言の値へ戻すためである（「実態の承認者数だけを下げる」）。実態の承認者数を下げていないなら、コマンドの `jq` の行を `cat "$1" |` に替え、どのファイルも宣言のまま送る。送り先の決まり方はその節と同じである。別のリポジトリを渡したなら、同じように `{owner}/{repo}` を置き換え、手順3にも同じものを渡す
+
+   ```sh
+   ls .github/settings/rulesets/release.json .github/settings/rulesets/hotfix.json | xargs -n1 sh -c 'n=$(basename "$1" .json) &&
+     id=$(gh api "repos/{owner}/{repo}/rulesets?includes_parents=false&per_page=100" \
+       --jq "[.[] | select(.name == \"$n\") | .id] | if length == 1 then .[0] else error(\"not exactly one: $n\") end") &&
+     jq "(.rules[] | select(.type == \"pull_request\") | .parameters.required_approving_review_count) = 0" "$1" |
+     gh api -X PUT "repos/{owner}/{repo}/rulesets/$id" --input - \
+       --jq "[.name, (.rules[] | select(.type == \"pull_request\") | .parameters.required_approving_review_count)] | @tsv"' sh
+   ```
+
+3. 片方だけが成功したら、手順2 をもう一度行う。その Pull Request の木の `make repo-settings-drift` で、線の ruleset のどちらにも承認者数の例外の外のずれが無いことを確かめ、すぐにその Pull Request を merge し、merge した後の木で `make repo-settings-drift` を実行する
+4. Pull Request を受け付けているほかの線のすべてに、線ごとに1つの Pull Request で改名を入れる。線の ruleset は、その役割のすべての線に一度に効き、改名の無い線は旧い名前を報告し続けるので、ほかの変更を merge できない。新しい線は release_base のデプロイブランチから切るので、切る前に改名を昇格する
+5. 線宛の開いている Pull Request のそれぞれに、その線を取り込んで push する。昇格の Pull Request には何も要らない。その ruleset はこの context を required としない。走り直すだけでは、旧い merge の結果の workflow を使い続けて旧い名前を報告することがある
+
+1回の要求が ruleset 1つの required の検査の一覧の全体を置き換えるので、required の検査が無い瞬間はありません。手順2の後に merge できなくなったら、線の木で手順2をもう一度実行して旧い名前へ戻します。
 
 ### `code_quality` は裏側の機能が先に報告している必要がある
 
@@ -137,10 +172,10 @@ required とする context は、その赤が変更そのものについての�
 
 | ruleset | required の context | 例外 |
 | --- | --- | --- |
-| `lines` | `gate`。gate が `checks.json` の検査を呼んで判定する（[`.github/workflows/README.md`](../workflows/README.md) の「Pull Request の gate」） | 無し |
-| `deploy-<branch>` | `deploy-source-check-<env>`（`<env>` はそのデプロイブランチの `env`） | ADR-0603 決定32。デフォルトブランチの名前と到達性、デプロイブランチの今の木に依り、変更に誤りが無くても赤になりうる。検査のコードと宣言は Pull Request の base の commit のものを使う。`deploy-source-check-<env>` はその宛先宛の Pull Request でだけ報告されるので、同じ head の commit のほかの宛先の結果がその宛先の required を満たさない。宛先を区別しない共通の `deploy-source-check` は required にしない（[`.github/workflows/README.md`](../workflows/README.md) の「デプロイブランチへの経路」） |
-| `deploy-<branch>` | その env の root ごとの plan の判定（`plan-<env>-identity`・`plan-<env>-workload`） | ADR-0603 決定12-14。AWS の状態と資格情報の取得に依存し、変更に誤りが無くても赤になりうる。fork と Dependabot の Pull Request では拒否の step で失敗するので、それらは merge できない |
-| `deploy-<branch>` | `line-gate` | ADR-0603 決定39。線への push ごとに、その commit の木で木だけで決まる検査をすべて走らせた結果で、変更の外の理由で赤になると昇格が止まる |
+| 線（`release`・`hotfix`） | `ci-gate`。gate が `checks.json` の検査を呼んで判定する（[`.github/workflows/README.md`](../workflows/README.md) の「Pull Request の gate」） | 無し |
+| デプロイブランチ（`<branch>`） | `deploy-source-check-<env>`（`<env>` はそのデプロイブランチの `env`） | ADR-0603 決定32。デフォルトブランチの名前と到達性、デプロイブランチの今の木に依り、変更に誤りが無くても赤になりうる。検査のコードと宣言は Pull Request の base の commit のものを使う。`deploy-source-check-<env>` はその宛先宛の Pull Request でだけ報告されるので、同じ head の commit のほかの宛先の結果がその宛先の required を満たさない。宛先を区別しない共通の `deploy-source-check` は required にしない（[`.github/workflows/README.md`](../workflows/README.md) の「デプロイブランチへの経路」） |
+| デプロイブランチ（`<branch>`） | その env の root ごとの plan の判定（`plan-<env>-identity`・`plan-<env>-workload`） | ADR-0603 決定12-14。AWS の状態と資格情報の取得に依存し、変更に誤りが無くても赤になりうる。fork と Dependabot の Pull Request では拒否の step で失敗するので、それらは merge できない |
+| デプロイブランチ（`<branch>`） | `line-gate` | ADR-0603 決定39。線への push ごとに、その commit の木で木だけで決まる検査をすべて走らせた結果で、変更の外の理由で赤になると昇格が止まる |
 
 gate が呼ぶ検査の一覧は `checks.json` が持ちます。群に分けると次のとおりです。
 
@@ -165,29 +200,30 @@ gate に検査を足すときは、ruleset ではなく `checks.json` に足し�
 
 <!-- remover:replace-begin -->
 Pull Request の gate と線の検証が待つ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は
-`scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json`
+`scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`rulesets/` の required の context
 の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/release/sample-remove` が
-それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の
+それを通して読みます。gate と線の検証は、Pull Request では base の commit と merge の結果の、線の検証では push した commit の木の
 宣言を読みます。
 <!-- remover:replace-with -->
 <!-- = Pull Request の gate と線の検証が待つ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は -->
-<!-- = `scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json` -->
+<!-- = `scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`rulesets/` の required の context -->
 <!-- = の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）が -->
-<!-- = それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の -->
+<!-- = それを通して読みます。gate と線の検証は、Pull Request では base の commit と merge の結果の、線の検証では push した commit の木の -->
 <!-- = 宣言を読みます。 -->
 <!-- remover:replace-end -->
 
 | キー | 意味 |
 | --- | --- |
-| `name` | 検査の名前。小文字・数字・ハイフンで、重複できません。検査を呼ぶ workflow（定期の検証と、まとめる workflow）は、それを job `call-<name>` で呼びます |
-| `workflow` | 検査の workflow の `.github/workflows/` の下のファイル名（`.yaml`）。定期の検証か、まとめる workflow が呼ぶなら、`workflow_call` で起動できなければなりません |
+| `name` | 検査の名前。小文字・数字・ハイフンで、重複できません。検査を呼ぶ workflow（手動の検証と、まとめる workflow）は、それを job `call-<name>` で呼びます |
+| `workflow` | 検査の workflow の `.github/workflows/` の下のファイル名（`.yaml`）。手動の検証か、まとめる workflow が呼ぶなら、`workflow_call` で起動できなければなりません |
 | `paths` | 変更したファイル（base と head の merge-base から head まで。rename は削除と追加に分ける）のどれかが当たれば走る path の一覧。空の配列は常に走ります。`/` で区切った segment の列で、segment は `path.Match` の形か segment 全体の `**`（0個以上の segment）だけを受けます。否定・波括弧・先頭と末尾の `/` は受けません |
 | `scope` | `tree`（木だけで決まる検査）、`change`（変更の範囲で決まる検査）、`pr`（デプロイブランチの先頭のような変更の外の状態で結果が変わり、Pull Request でだけ走らせる検査。ADR-0603 決定50・51）のどれか。線の検証は `tree` で `required` が `true` の検査だけを待ちます |
 | `required` | `true` なら gate の合否に数えます。`false` の検査も走らせて判定の表に載せますが、合否に数えません。省略できません |
 | `plan_env` | plan の検査が plan する env。持つ検査は、base がその env のデプロイブランチの `from` の線である Pull Request でだけ走り、線の検証では走りません |
-| `contexts` | `plan_env` を持つ検査だけが1つ以上持ちます。その env のデプロイブランチの ruleset（`deploy-<branch>.json`）が直接 required とする context で、`deploy-gate-<env>.yaml` の同名の判定の job が報告します |
+| `contexts` | `plan_env` を持つ検査だけが1つ以上持ちます。その env のデプロイブランチの ruleset（`rulesets/<branch>.json`）が直接 required とする context で、`deploy-gate-<env>.yaml` の同名の判定の job が報告します |
 | `bases` | その検査が走る Pull Request の base の役割（`line`・`deploy`）。省略すると両方で走ります |
 | `select` | `removal` だけを受けます。持つ検査は、`paths` ではなく、変更がサンプルの取り除きに関わるかで走ります（ADR-0603 決定17）。`paths` を空にし、`parts` と `plan_env` を持たず、`scope` が `tree` で `required` が `true` の検査に限ります。判定の入力は [`removal-scope.json`](#removal-scopejson) です <!-- remover:line --> |
+| `removable` | その検査を宣言から外してよい理由。空でない1行。省略すると、その検査を外す Pull Request は gate が失敗にします。gate は base の commit の宣言の印を読むので、印を足すことと検査を外すことは別の Pull Request になります（ADR-0603 決定18） |
 | `parts` | 1つの job の中で、自分の入力が変わったときだけ走る step の組（部分）の一覧。各部分は `name`（検査の名前とも他の部分の名前とも重ならない）と `paths`（意味は検査の `paths` と同じ）を持ちます。持つ検査の `paths` は部分の `paths` の和にします（どれかの部分が空なら空）。`plan_env` を持つ検査は持てません。選び方は [`.github/workflows/README.md`](../workflows/README.md) の「Pull Request の gate」 |
 
 - 未知のキー、欠けたキー、名前の重複、形の誤った値、解釈できない path は、どの読み手でも誤りです。読み飛ばすと、その検査が「走るべきでない」と判定されて gate が黙って範囲を縮めます。検査が0件の宣言は、`ci-gate` と `required-check-lint` では合格と区別して終了コード 2 で落ちます。

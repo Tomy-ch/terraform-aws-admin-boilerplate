@@ -168,7 +168,6 @@ and reading its output.
 
 ```bash
 make <gate>-check            # 主張が「この検査が落ちる/落ちない」なら、走らせる
-lefthook run pre-commit --force; echo "EXIT=$?"
 gh pr checks <n>             # 主張が CI についてなら、実際の報告を見る
 ```
 

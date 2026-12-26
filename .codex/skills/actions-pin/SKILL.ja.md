@@ -137,12 +137,13 @@ make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>   # the parsed exclusion d
 
 ### 8. 確かめる
 
+ピンの適用直後に、照合を1回走らせる。
+
 ```sh
 make ai-pin-actions-check     # pins match lockfile
-make ai-actions-lint          # actionlint over workflows
 ```
 
-コマンドごとに OK / FAIL を報告する。失敗しても自動で巻き戻さ**ない** —— ユーザーが決める。
+OK / FAIL を報告する。`actions-lint` は「CI で確かめる」と報告する。検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。失敗しても自動で巻き戻さない。ユーザーが決める。
 
 `pin-actions-check`（と、同じ判定を共有する `apply`）は、通常のずれに加えて4つの条件で閉じる側に倒れる。どれもリポジトリの状態の問題であって上流の問題ではなく、どれも手元で直す。
 
@@ -188,6 +189,6 @@ block scalar の中のテキストは除外されるので、文字列 `uses: ow
 - [ ] 計画（引き上げ / 一段戻し / 理由付きの保留、選別の帯があればそれも）を示し、ユーザーに確かめた
 - [ ] コメントのタグは承認された引き上げだけを編集した。保留したもの / 変わらないものは触っていない
 - [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make ai-pin-actions-apply` を走らせた
-- [ ] `make ai-pin-actions-check` + `make ai-actions-lint` を走らせて報告した
+- [ ] `make ai-pin-actions-check` を走らせて結果を報告し、`actions-lint` は「CI で確かめる」と報告した。
 - [ ] 持ち込んだ exact な版の一段戻しのピンを、後で見直すために列挙した
 - [ ] commit / stage / push をしていない

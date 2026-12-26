@@ -97,24 +97,6 @@ func dockerTool(t *testing.T, body string) toolFunc {
 // noDocker は、起動されれば落ちる偽の道具です。docker を起動しないはずの経路に渡します。
 var noDocker toolFunc = tooltest.Missing
 
-// coveringHook は scannedPatterns をすべて覆う pin-images-check の項目を持つ hook の設定。
-const coveringHook = "pre-commit:\n" +
-	"  commands:\n" +
-	"    pin-images-check:\n" +
-	"      glob:\n" +
-	"        - \"docker/*/Dockerfile\"\n" +
-	"        - \"docker-compose*.yaml\"\n" +
-	"        - \".github/workflows/*.{yml,yaml}\"\n" +
-	"        - \".github/actions/**/action.{yml,yaml}\"\n" +
-	"        - \"docker/images-pin.toml\"\n" +
-	"        - \".lefthook.yaml\"\n" +
-	"      run: make pin-images-check\n"
-
-func writeHook(t *testing.T, root, body string) {
-	t.Helper()
-	writeFile(t, filepath.Join(root, hookFile), body)
-}
-
 func captureLog(t *testing.T) *strings.Builder {
 	t.Helper()
 	var b strings.Builder
@@ -1635,7 +1617,6 @@ func Test_run(t *testing.T) {
 			body := "FROM alpine:3.24@" + digestAlpine + "\n"
 			writeFile(t, df, body)
 			writeFile(t, filepath.Join(root, lockFile), lockBody)
-			writeHook(t, root, coveringHook)
 			writeChecks(t, root, "[]")
 
 			require.NoError(t, run([]string{"check"}, stubWD(root), noDocker))
@@ -1693,40 +1674,16 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, err, filepath.ErrBadPattern)
 		})
 
-		t.Run("check は hook の glob が走査範囲を覆わなければ固定を見る前に失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24@"+digestAlpine+"\n")
-			writeFile(t, filepath.Join(root, lockFile), lockBody)
-			writeHook(t, root, strings.Replace(coveringHook, "        - \"docker-compose*.yaml\"\n", "", 1))
-
-			err := run([]string{"check"}, stubWD(root), noDocker)
-
-			require.ErrorIs(t, err, errHookUncovered)
-			assert.ErrorContains(t, err, composePattern)
-		})
-
 		t.Run("check は固定が揃っていても paths の覆いが欠ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24@"+digestAlpine+"\n")
 			writeFile(t, filepath.Join(root, lockFile), lockBody)
-			writeHook(t, root, coveringHook)
 			writeChecks(t, root, `["docker/**"]`)
 
 			err := run([]string{"check"}, stubWD(root), noDocker)
 
 			require.ErrorIs(t, err, checksdecl.ErrCoverage)
-		})
-
-		t.Run("check は hook の設定が無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeFile(t, filepath.Join(root, lockFile), lockBody)
-
-			err := run([]string{"check"}, stubWD(root), noDocker)
-
-			require.ErrorIs(t, err, errHookConfig)
 		})
 
 		t.Run("未知のフラグはヘルプ要求と混同せず失敗する", func(t *testing.T) {
@@ -1811,14 +1768,13 @@ func Test_scannedPatterns(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Dockerfile・compose・lockfile・hook の設定と ghfiles の集合を返す", func(t *testing.T) {
+		t.Run("Dockerfile・compose・lockfile と ghfiles の集合を返す", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{
 				"docker/*/Dockerfile",
 				"docker-compose*.yaml",
 				"docker/images-pin.toml",
-				".lefthook.yaml",
 				".github/workflows/*.yaml",
 				".github/workflows/*.yml",
 				".github/actions/**/action.yml",
@@ -1853,280 +1809,6 @@ func Test_scannedPatterns(t *testing.T) {
 				}
 				assert.Truef(t, matched, "%s がどのパターンにも一致しない", r)
 			}
-		})
-	})
-}
-
-func Test_validateHookCoverage(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("展開した glob が全パターンを含めば通す", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, coveringHook)
-
-			require.NoError(t, validateHookCoverage(root))
-		})
-
-		t.Run("走査範囲の外の glob が混ざっていても通す", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, strings.Replace(coveringHook, "      glob:\n", "      glob:\n        - \"mise.toml\"\n", 1))
-
-			require.NoError(t, validateHookCoverage(root))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("覆わないパターンを列挙して失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			body := strings.Replace(coveringHook, ".github/actions/**/action.{yml,yaml}", ".github/actions/**/action.yml", 1)
-			writeHook(t, root, body)
-
-			err := validateHookCoverage(root)
-
-			require.ErrorIs(t, err, errHookUncovered)
-			assert.ErrorContains(t, err, ".github/actions/**/action.yaml")
-			assert.NotContains(t, err.Error(), ".github/actions/**/action.yml,")
-		})
-
-		t.Run("より広い glob でも文字列として一致しなければ覆ったとみなさない", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, strings.Replace(coveringHook, `"docker/*/Dockerfile"`, `"docker/**"`, 1))
-
-			err := validateHookCoverage(root)
-
-			require.ErrorIs(t, err, errHookUncovered)
-			assert.ErrorContains(t, err, dockerfilePattern)
-		})
-
-		t.Run("glob が無ければ全パターンを覆わない", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-images-check:\n      run: make pin-images-check\n")
-
-			err := validateHookCoverage(root)
-
-			require.ErrorIs(t, err, errHookUncovered)
-			assert.ErrorContains(t, err, lockFile)
-		})
-
-		t.Run("hook の設定を読めなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			err := validateHookCoverage(t.TempDir())
-
-			require.ErrorIs(t, err, errHookConfig)
-		})
-	})
-}
-
-func Test_hookGlobs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("列の glob を波括弧ごと展開して返す", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-images-check:\n      glob:\n"+
-				"        - \"a/*.{yml,yaml}\"\n        - \"b\"\n")
-
-			got, err := hookGlobs(root)
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{"a/*.yml", "a/*.yaml", "b"}, got)
-		})
-
-		t.Run("文字列 1 つの glob も読む", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-images-check:\n      glob: \"*.{a,b}\"\n")
-
-			got, err := hookGlobs(root)
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{"*.a", "*.b"}, got)
-		})
-
-		t.Run("glob が無ければ空を返す", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-images-check:\n      run: x\n")
-
-			got, err := hookGlobs(root)
-
-			require.NoError(t, err)
-			assert.Empty(t, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("hook の設定ファイルが無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := hookGlobs(t.TempDir())
-
-			require.ErrorIs(t, err, errHookConfig)
-			require.ErrorIs(t, err, os.ErrNotExist)
-		})
-
-		t.Run("YAML として解釈できなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit: [\n")
-
-			_, err := hookGlobs(root)
-
-			require.ErrorIs(t, err, errHookConfig)
-		})
-
-		t.Run("pin-images-check の項目が無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-actions-check:\n      glob: \"x\"\n")
-
-			_, err := hookGlobs(root)
-
-			require.ErrorIs(t, err, errHookMissing)
-		})
-
-		t.Run("pre-commit 以外の段にだけ在る項目は数えない", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-push:\n  commands:\n    pin-images-check:\n      glob: \"x\"\n")
-
-			_, err := hookGlobs(root)
-
-			require.ErrorIs(t, err, errHookMissing)
-		})
-
-		t.Run("列の要素が文字列でなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-images-check:\n      glob:\n        - [x]\n")
-
-			_, err := hookGlobs(root)
-
-			require.ErrorIs(t, err, errHookConfig)
-		})
-
-		t.Run("glob が写像なら失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-images-check:\n      glob:\n        a: b\n")
-
-			_, err := hookGlobs(root)
-
-			require.ErrorIs(t, err, errHookConfig)
-		})
-
-		t.Run("展開できない glob を含めば失敗する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "pre-commit:\n  commands:\n    pin-images-check:\n      glob: \"a{b\"\n")
-
-			_, err := hookGlobs(root)
-
-			require.ErrorIs(t, err, errHookConfig)
-		})
-	})
-}
-
-func Test_expandBraces(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		cases := []struct {
-			name string
-			in   string
-			want []string
-		}{
-			{name: "波括弧が無ければそのまま返す", in: "docker/*/Dockerfile", want: []string{"docker/*/Dockerfile"}},
-			{name: "1 組を候補ごとに展開する", in: "a.{yml,yaml}", want: []string{"a.yml", "a.yaml"}},
-			{name: "複数の組を掛け合わせる", in: "{a,b}/{c,d}", want: []string{"a/c", "a/d", "b/c", "b/d"}},
-			{name: "入れ子を展開する", in: "x{a,b{c,d}}", want: []string{"xa", "xbc", "xbd"}},
-			{name: "空の候補を残す", in: "a{,b}", want: []string{"a", "ab"}},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				got, err := expandBraces(tc.in)
-
-				require.NoError(t, err)
-				assert.Equal(t, tc.want, got)
-			})
-		}
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for _, in := range []string{"a{b", "a}b", "a}{b}", "{a,{b}"} {
-			t.Run("対応の取れない波括弧を拒む: "+in, func(t *testing.T) {
-				t.Parallel()
-
-				got, err := expandBraces(in)
-
-				require.ErrorIs(t, err, errHookConfig)
-				assert.Empty(t, got)
-			})
-		}
-	})
-}
-
-func Test_readHookFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("root の下のファイルを読む", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeHook(t, root, "x\n")
-
-			got, err := readHookFile(root)
-
-			require.NoError(t, err)
-			assert.Equal(t, "x\n", string(got))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("root の外を指す symlink は辿らない", func(t *testing.T) {
-			t.Parallel()
-			root, outside := t.TempDir(), t.TempDir()
-			writeFile(t, filepath.Join(outside, "hook.yaml"), "x\n")
-			require.NoError(t, os.Symlink(filepath.Join(outside, "hook.yaml"), filepath.Join(root, hookFile)))
-
-			got, err := readHookFile(root)
-
-			require.Error(t, err)
-			assert.Empty(t, got)
-		})
-
-		t.Run("root が無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := readHookFile(filepath.Join(t.TempDir(), "missing"))
-
-			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }
@@ -2183,13 +1865,10 @@ func Test_exitCode(t *testing.T) {
 		"lockfile の欠けは 1":       {errLockMissingImage, 1},
 		"解釈できない参照は 1":           {errLooseRef, 1},
 		"退行先の無い出来立ての image は 1": {errNoStepBack, 1},
-		"hook の項目が無いのは 1":       {errHookMissing, 1},
-		"hook の glob が覆わないのは 1": {errHookUncovered, 1},
 		"inspect の失敗は 2":        {errInspect, 2},
 		"Digest を解釈できないのは 2":    {errDigestUnparsable, 2},
 		"created を解釈できないのは 2":   {errCreatedUnparsable, 2},
 		"道具を起動できないのは 2":         {toolrun.ErrTool, 2},
-		"hook の設定を解釈できないのは 2":   {errHookConfig, 2},
 		"使い方の誤りは 2":             {errUsage, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -2205,7 +1884,7 @@ const checkWorkflow = "pin-images-check.yaml"
 // coveringPaths は、checkWorkflow の実行の入力（gate の定義と workflow）と、docker-compose.yaml を置いたリポジトリの
 // pathsInputs をすべて覆う paths です。
 const coveringPaths = `[".github/settings/checks.json", "Makefile", ".makefiles/**", ".github/workflows/**", ".github/actions/**",
-	"docker/**", "docker-compose*.yaml", ".lefthook.yaml", "scripts/toolchain/pin-images/**", "scripts/lib/**", "scripts/go.mod", "scripts/go.sum"]`
+	"docker/**", "docker-compose*.yaml", "scripts/toolchain/pin-images/**", "scripts/lib/**", "scripts/go.mod", "scripts/go.sum"]`
 
 // writeChecks は、root に、検査 checkName の paths を paths（JSON の配列）とする宣言と、それが名指す workflow を書きます。
 func writeChecks(t *testing.T, root, paths string) {
@@ -2219,10 +1898,10 @@ func Test_pathsInputs(t *testing.T) {
 
 	got := pathsInputs()
 	want := []checksdecl.Input{checksdecl.PathInput("docker/"), checksdecl.GlobInput(composePattern)}
-	want = append(want, checksdecl.PathInputs(lockFile, hookFile,
+	want = append(want, checksdecl.PathInputs(lockFile,
 		".github/workflows/", ".github/workflows/", ".github/actions/", ".github/actions/",
 		"scripts/toolchain/pin-images/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum")...)
-	assert.Equal(t, want, got, "Dockerfile と workflow の glob は木に、直下の compose の glob は glob そのものに、lockfile と hook はファイルになる")
+	assert.Equal(t, want, got, "Dockerfile と workflow の glob は木に、直下の compose の glob は glob そのものに、lockfile はファイルになる")
 }
 
 func Test_checkPaths(t *testing.T) {
@@ -2244,13 +1923,6 @@ func Test_checkPaths(t *testing.T) {
 	t.Run("paths が空なら常に走るので nil", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, checkPaths(repo(t, "[]")))
-	})
-
-	t.Run("hook の設定を覆わなければ、それを名指して ErrCoverage", func(t *testing.T) {
-		t.Parallel()
-		err := checkPaths(repo(t, strings.Replace(coveringPaths, `".lefthook.yaml", `, "", 1)))
-		require.ErrorIs(t, err, checksdecl.ErrCoverage)
-		assert.Contains(t, err.Error(), hookFile)
 	})
 
 	t.Run("直下の compose の glob を、いま当たるファイルに狭めると ErrCoverage", func(t *testing.T) {

@@ -214,35 +214,3 @@ func Test_runDirs(t *testing.T) {
 		require.ErrorIs(t, runDirs([]string{"-base", base, "modules"}, &bytes.Buffer{}), errNoTargets)
 	})
 }
-
-func Test_runNone(t *testing.T) {
-	t.Parallel()
-
-	t.Run("0件なら成功する", func(t *testing.T) {
-		t.Parallel()
-		base := tree(t, map[string]string{"modules/a/tests/setup/main.tf": ""})
-		require.NoError(t, runNone([]string{"-base", base, "modules"}, &bytes.Buffer{}))
-	})
-
-	t.Run("対象が在れば errTargets", func(t *testing.T) {
-		t.Parallel()
-		base := tree(t, map[string]string{"modules/a/x.tf": ""})
-		require.ErrorIs(t, runNone([]string{"-base", base, "modules"}, &bytes.Buffer{}), errTargets)
-	})
-
-	t.Run("root が無ければ errMissingRoot（skip しない）", func(t *testing.T) {
-		t.Parallel()
-		require.ErrorIs(t, runNone([]string{"-base", t.TempDir(), "modules"}, &bytes.Buffer{}), errMissingRoot)
-	})
-
-	t.Run("root がファイルなら errMissingRoot（skip しない）", func(t *testing.T) {
-		t.Parallel()
-		base := tree(t, map[string]string{"modules": ""})
-		require.ErrorIs(t, runNone([]string{"-base", base, "modules"}, &bytes.Buffer{}), errMissingRoot)
-	})
-
-	t.Run("引数の誤りは errUsage", func(t *testing.T) {
-		t.Parallel()
-		require.ErrorIs(t, runNone(nil, &bytes.Buffer{}), errUsage)
-	})
-}

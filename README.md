@@ -26,7 +26,7 @@ written down as ADRs instead of being left as tacit knowledge.
 | `usecases/` | Only `state-backend/` and `deployment-identity/` (the part for bootstrap stages 1-4), `ops-notification/`, `finops/`, and `account-baseline/` called by each account's workload root (`admin/`, `security/`, `log-archive/`, `dev/`, `stg/`, `prd/`), `audit-evidence/` called by the log-archive workload root, `security-tooling/` called by the security workload root, `image-registry/` called by the dev, stg, and prd workload roots, and `network-foundation/`, `private-aws-access/`, and `dns-zone/` (called by no root) |
 | `env/` | Only the identity roots (`<env>/identity/`) and workload roots (`<env>/`) of the management account and of the member accounts `security`, `log-archive`, `dev`, `stg`, and `prd` |
 | `providers/` | The canonical provider versions (`providers.toml` and the `.terraform.lock.hcl` built from it). Each root's lock is a copy of it ([`providers/README.md`](providers/README.md)) |
-| Terraform-side checks | fmt / validate / TFLint / `terraform test` / Policy Test (Conftest, input is the plan), and the Conftest checks for in-infrastructure code detection, resource creation order, layer rules, and root composition and backend configuration invariants (input is JSON built from the HCL source), are wired into `make`, pre-commit, and CI |
+| Terraform-side checks | fmt / validate / TFLint / `terraform test` / Policy Test (Conftest, input is the plan), and the Conftest checks for in-infrastructure code detection, resource creation order, layer rules, and root composition and backend configuration invariants (input is JSON built from the HCL source), are wired into `make` and CI |
 
 ## Usage
 

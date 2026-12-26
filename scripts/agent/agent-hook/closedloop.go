@@ -37,7 +37,7 @@ var closedLoopKinds = map[string]string{
 	agentrules.EventSessionEnd:   closedloop.EventSessionEnd,
 }
 
-// runClosedLoop は、hook の事象を、binary を照らした木（prepare）の打刻の置き場へ反映し（ADR-0703 決定4・8）、SessionStart では
+// runClosedLoop は、hook の事象を、binary を照らした木（prepare）のclone の打刻の置き場へ反映し（ADR-0703 決定4・8）、SessionStart では
 // 送出を待たずに切り離して起動します（決定12）。どの誤りでも exit 0 で stdout に何も出さない（決定24）。
 //
 // エージェントは表の側の -agent で決め、hook の入力からは推さない。fork は新しい session なので startup として窓を開く。
@@ -72,7 +72,7 @@ func runClosedLoop(ctx context.Context, args []string, p hookpayload.Payload, e 
 
 // closedLoopMsg は、打刻の誤りを、種類だけの固定の1行にします。包んだ文は識別子の値を含みうるので出さない。
 func closedLoopMsg(err error) string {
-	for _, s := range []error{closedloop.ErrEvent, closedloop.ErrBusy, closedloop.ErrStore} {
+	for _, s := range []error{closedloop.ErrEvent, closedloop.ErrBusy, closedloop.ErrStore, closedloop.ErrStaged} {
 		if xerrors.Is(err, s) {
 			return msgClosedLoopPrefix + s.Error()
 		}
@@ -84,7 +84,13 @@ func closedLoopMsg(err error) string {
 // storeEvent は env.onEvent の実物です。ロックの待ちを、ctx の期限から書き込みの分（writeMargin）を引いた残りに縮める。
 // ロックを取った後は最後まで書き、途中で見捨てない。残りが無ければ打刻せずに context.DeadlineExceeded を返す。
 func storeEvent(ctx context.Context, repo string, ev closedloop.Event) error {
-	s := closedloop.NewStore(repo)
+	s, err := closedloop.Open(ctx, repo)
+	if ctx.Err() != nil {
+		return xerrors.Wrap(context.DeadlineExceeded, "打刻")
+	}
+	if err != nil {
+		return err
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		s.LockWait = time.Until(deadline) - writeMargin
 		if s.LockWait <= 0 {

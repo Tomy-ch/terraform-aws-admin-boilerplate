@@ -143,10 +143,9 @@ make ai-pin-actions-apply
 
 ```sh
 make ai-pin-actions-check     # pins match lockfile
-make ai-actions-lint          # actionlint over workflows
 ```
 
-Report OK / FAIL per command. Do NOT auto-roll-back on failure — the user decides.
+Report OK / FAIL. `actions-lint` is left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally); report it as 「CI で確かめる」. Do NOT auto-roll-back on failure — the user decides.
 
 `pin-actions-check` (and `apply`, which shares the same verdict) fails closed on four conditions beyond ordinary drift. Each is a repository-state problem, not an upstream one, and each is fixed locally:
 
@@ -192,6 +191,6 @@ Confirm before reporting completion:
 - [ ] Plan (bumps / step-backs / holds with reasons, with any triage band) presented and confirmed via `AskUserQuestion`
 - [ ] Comment tags edited only for approved bumps; held / unchanged actions left untouched
 - [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make ai-pin-actions-apply` run
-- [ ] `make ai-pin-actions-check` + `make ai-actions-lint` run and reported
+- [ ] `make ai-pin-actions-check` run and reported; `actions-lint` reported as 「CI で確かめる」
 - [ ] Exact-version step-back pins introduced are listed for later revisit
 - [ ] No commit / stage / push performed

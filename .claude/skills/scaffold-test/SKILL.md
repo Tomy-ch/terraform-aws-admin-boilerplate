@@ -1,7 +1,7 @@
 ---
 name: scaffold-test
 description: >-
-  Generate a Go unit test file for an existing function / method under `scripts/`, following the viewpoints declared by the nearest ancestor README's Test Strategy section — which for this repository is `scripts/README.md`, the one place that owns them. One `TestXxx` per function or method: 1:1, no bundling. **Whether the frame exists is enforced by `make test-mapping` in pre-commit and CI** — a commit that lacks the frame does not pass. Whether the frame's content actually exercises its subject is invisible to the tool; `/test-review` Lens 5 audits that. Use it whenever a new or changed subject needs unit tests, or someone asks 「テストを書いて」「テストを追加して」. Read-only on implementation code — never edits the subject under test. Do NOT use it to review existing tests (`test-review`).
+  Generate a Go unit test file for an existing function / method under `scripts/`, following the viewpoints declared by the nearest ancestor README's Test Strategy section — which for this repository is `scripts/README.md`, the one place that owns them. One `TestXxx` per function or method: 1:1, no bundling. **Whether the frame exists is enforced by `make test-mapping` in CI** — a change that lacks the frame does not pass. Whether the frame's content actually exercises its subject is invisible to the tool; `/test-review` Lens 5 audits that. Use it whenever a new or changed subject needs unit tests, or someone asks 「テストを書いて」「テストを追加して」. Read-only on implementation code — never edits the subject under test. Do NOT use it to review existing tests (`test-review`).
 ---
 
 # Scaffold Test
@@ -54,8 +54,6 @@ Do NOT use this skill for:
 **Triggers (via `make`)**:
 
 - `make ai-go-fmt` — formats the generated test file.
-- `make ai-go-test` — runs the generated tests.
-- `make ai-go-test-cover` + `make ai-cover-gate` — checks whether total coverage has fallen below the floor.
 
 **Never touches**:
 
@@ -140,7 +138,7 @@ Rules for mapping viewpoints to a concrete test file skeleton.
    cannot be verified and cannot be reached** (such as a helper whose failure path calls `tb.Fatalf`); even then, declare the
    `TestXxx` with the conventional name and write `t.Skip("<why-it-cannot-be-verified>")`. **"Another test covers it" is not an exemption** —
    it stays green after that test shrinks.
-   **`make test-mapping` checks whether the frame exists** (pre-commit in `.lefthook.yaml` and
+   **`make test-mapping` checks whether the frame exists** (CI runs it in
    `.github/workflows/go-test.yaml`). The tool's doc comment owns the details of the judgment; do not copy them here.
    **The tool accepts the same range as rule 1.** For an exported subject it passes when **exactly one** of `TestFoo` and `Test_Foo`
    (for methods, `TestT_Bar` and `Test_T_Bar`) exists; having both is a violation.
@@ -267,22 +265,22 @@ Run in order.
 
 1. `make ai-go-fmt` — formats the new test file. If files outside the target get formatted, present that diff
    to the user.
-2. `make ai-go-lint` — confirms that static analysis passes, including testifylint's `require-error`.
-3. `make ai-go-test` — confirms that the generated tests pass.
-4. `make ai-go-test-cover` + `make ai-cover-gate` — confirms that total coverage has not fallen below the floor.
-   The floor is owned by `COVERAGE_THRESHOLD` in `.makefiles/go/test.mk`. **Do not copy the number here.**
-5. **Confirm the degenerate-input cases by perturbation.** This is the costliest defect in this repository, so
+2. Run only the generated tests: `GOWORK=off go -C scripts test ./<package> -run '^(<generated TestXxx>|…)$'`. The next step needs them
+   to pass first.
+3. **Confirm the degenerate-input cases by perturbation.** This is the costliest defect in this repository, so
    once you write a "case that asserts an error", **temporarily remove the guard on the subject side, confirm that the case
    FAILs, and restore it.** A case that stays green under perturbation guards nothing.
    This is mandatory for degenerate-input cases; for ordinary cases, do it for the ones meant to pin a regression.
 
-When `make ai-go-test` fails:
+Lint, the full test run, `test-mapping` and the coverage floor are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as 「CI で確かめる」.
+
+When the generated tests fail:
 
 - Leave the generated test file as is, so the user can read it.
 - Present the failing test names and the assert messages.
 - **Do not roll back automatically** — the user decides whether to fix the test or the subject.
 
-When `make ai-cover-gate` fails, list the missing viewpoints and hand them to the next invocation.
+When `cover-gate` fails in CI, list the missing viewpoints and hand them to the next invocation.
 
 ## Constraints (Summary)
 
@@ -327,6 +325,6 @@ Before reporting completion, confirm:
 - [ ] Every error assert is `require.*`, and every terminal-value check is `assert.*`.
 - [ ] Fixtures are under `t.TempDir()`, and nothing reads the repository's real files.
 - [ ] Did not edit the subject's source file.
-- [ ] `make ai-go-fmt` / `make ai-go-lint` / `make ai-go-test` / `make ai-test-mapping` passed.
-      `make ai-cover-gate` did not fail.
+- [ ] `make ai-go-fmt` ran and the generated tests passed. The report says 「CI で確かめる」 for `go-lint`, the full `go-test`,
+      `test-mapping` and `cover-gate`.
 - [ ] Confirmed the degenerate-input cases by perturbation.

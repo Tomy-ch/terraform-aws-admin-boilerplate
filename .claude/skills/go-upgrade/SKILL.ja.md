@@ -18,7 +18,7 @@
 
 ## 前提
 
-- 保護ブランチで作業しない。保護対象は `.github/settings/rulesets/common.json` の
+- 保護ブランチで作業しない。保護対象は `.github/settings/rulesets/` の各 ruleset の
   `conditions.ref_name.include`（`.github/settings/branches.json` から生成される）が持つ。
 - 最新のリリース線から作業ブランチを切る。`make base-branch` が `origin` の実状態から解決する
   —— `gh repo view --json defaultBranchRef` は古い答えを返す。
@@ -126,7 +126,6 @@ make ai-pin-images-check
 
 ```sh
 go -C scripts mod tidy
-make ai-go-tidy-check
 ```
 
 ### 7.（任意）Go モジュールの依存を更新する
@@ -146,21 +145,16 @@ major は自動で上げない（`go get -u` は設計上またがない）。
 
 ### 8. 検証
 
-```sh
-make ai-go-fmt-check
-make ai-go-lint
-make ai-go-test
-make ai-versions-check
-make ai-pin-images-check
-```
+`versions-check` は手順 4、`pin-images-check` は手順 5 で、照らすファイルを書いた直後に走らせてある。もう一度は
+走らせない。その結果はその時点のものとして報告し、手順 6 と 7 で変わりうる最後の状態は CI に任せる。`go-tidy-check`・`go-fmt-check`・`go-lint`・`go-test` は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。「CI で確かめる」と報告する。
 
 `make` が `go: command not found` で落ちるなら `repo-ops` §1。落ちたゲートは、それ自身が報告した
 とおりに報告する —— **行や件数を落とすフィルタ越しに報告しない**。
 
 ### 9. 報告
 
-上げた版、写しが揃ったこと、digest の状態（貼り直せたか、窓で止まったか、止まったならいつ明けるか）、
-依存を更新したならその範囲、各ゲートの判定。**commit も push もしない** —— `/commit` と `/submit-pr` が
+上げた版、手順 4 の時点で写しが揃っていたこと、digest の状態（貼り直せたか、窓で止まったか、止まったならいつ明けるか）、
+依存を更新したならその範囲、走らせた各ゲートの判定、CI に任せたゲート。**commit も push もしない** —— `/commit` と `/submit-pr` が
 その持ち主である。
 
 ## 注記
@@ -183,8 +177,8 @@ make ai-pin-images-check
 - [ ] `make ai-mise-lock` で `mise.lock` を書き直し、`versions-check` が通った
 - [ ] digest を貼り直した。**rule 3 で閉じたなら、それが新しいイメージに対する期待される結果である**
       —— 待つか `days=0` かを人へ返し、無理に通さず、タグと digest のずれを残していない
-- [ ] `go -C scripts mod tidy` + `make ai-go-tidy-check`
+- [ ] `go -C scripts mod tidy`
 - [ ] （任意）依存の更新を `AskUserQuestion` で確認し、`go-cooldown-gate` の判定を報告した
-- [ ] `go-fmt-check` / `go-lint` / `go-test` / `versions-check` / `pin-images-check` を走らせ、
-      出力をそのまま報告した
+- [ ] `versions-check` / `pin-images-check` の出力をそのまま報告し、`go-tidy-check` / `go-fmt-check` / `go-lint` /
+      `go-test` を「CI で確かめる」と報告した
 - [ ] commit / push をしていない
