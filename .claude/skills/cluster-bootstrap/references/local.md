@@ -81,7 +81,7 @@ None of the rules in `.claude/skills/cluster-bootstrap/references/stricter-rules
 
 ## Reviews
 
-- Open the draft PR first. Run both reviews once its CI is green, on that head. Re-review the response commits before the push (`/impl-review` with `--no-comment`), and put them
+- Open the draft PR first. Run both reviews once its CI is green, on that head, `/impl-review` with `--no-comment`. Re-review the response commits before the push, and put them
   into one push: each push runs CI again.
 - The procedure for Codex is in `.claude/skills/impl-review/references/codex-reviewer.md` and
   `.claude/skills/impl-review/references/codex-run.md`. The model recommendation is in §2 of the latter.
@@ -141,7 +141,7 @@ When the PR touched a file that the promotion admission reads
   ```
 
 - When `tmp/closed-loop/staged/` still holds a stamp, say so in the report. A hook collects it when the window is compacted
-  or closed in that worktree, not when it moves away, and a copy elsewhere is not read. The lead removes the worktree once the directory is empty.
+  or closed in that worktree, not when it moves away, and a copy elsewhere is not read. The lead removes the worktree once no stamp is left in it.
 - Untracked tool workspaces that may remain are `.mise/` and the like.
 
 ## Stamp after the merge

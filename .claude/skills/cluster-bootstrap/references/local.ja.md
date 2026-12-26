@@ -81,8 +81,8 @@
 
 ## レビュー
 
-- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。応答の commit は、push の前に
-  再レビューし（`/impl-review` には `--no-comment` を渡す）、1回の push にまとめる。push のたびに CI がもう1回走るからである。
+- draft の PR を先に開く。2つのレビューは、その CI が緑になってから、その head に掛ける。`/impl-review` には
+  `--no-comment` を渡す。応答の commit は、push の前に再レビューし、1回の push にまとめる。push のたびに CI がもう1回走るからである。
 - Codex の手順は `.claude/skills/impl-review/references/codex-reviewer.md` と
   `.claude/skills/impl-review/references/codex-run.md` にある。モデルの推奨は後者の §2 にある。
 - 変更を `高` にする境界は、アカウントとユースケースである。
@@ -138,7 +138,7 @@
   ```
 
 - `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を /compact したか閉じたときで、よそへ
-  移ったときではない。よそへ写したものは読まれない。統括は、そのディレクトリが空になってから worktree を外す。
+  移ったときではない。よそへ写したものは読まれない。統括は、打刻が1つも残っていなくなってから worktree を外す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻

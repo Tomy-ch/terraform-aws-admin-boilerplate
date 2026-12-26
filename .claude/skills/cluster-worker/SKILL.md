@@ -106,7 +106,7 @@ skill's procedure says. A push after an amend remains a stop point of `AGENTS.md
 commit, with the before and after drafts and the paragraphs left unchanged with their reasons. A change that departs
 from approved wording is a stop point, even when it narrows.
 
-- While waiting for approval, keep the implementation in the working tree and do not commit it (or do not start it yet).
+- While waiting for approval, keep the wording as a draft, not in the file, and leave the implementation uncommitted (or not started).
 - Once approved, stack **a commit of only the approved wording first**, then stack the implementation commits after it.
 - Do not commit such wording before approval.
 
@@ -312,7 +312,7 @@ Start at `merge 済` (§2 step 9) and finish before the next worktree is cut, so
 lead says that your next assignment goes on in the same worktree. In a wind-down, start at the lead's instruction. The lead
 removes the worktree, and the branch where `local.md` *Workspace* says so: a worker cannot remove the worktree it is in.
 
-1. Copy the records you want to keep (plans, review records, Codex output) to
+1. Copy the records in `tmp/` worth keeping, whoever wrote them (plans, reviews, Codex output), to
    `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout. Do not copy bin or build artifacts.
    Confirm with `diff -r <source> <copy>` for each file or directory you copied that nothing is missing or different.
 2. Confirm it is safe to remove: the PR is MERGED, zero commits are missing from origin, zero uncommitted changes.

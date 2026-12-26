@@ -40,17 +40,17 @@ gh pr checks <PR> --json name,state,link
   after the last review (CI fixes and conflict resolutions included) have been reviewed. If a take-in or conflict
   resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.
-- **A PR opened by automation (Dependabot and the like) has no worker to write those records.** The lead reads the whole
+- **A PR opened by automation (Dependabot and the like) has no worker to write those records or send `merge 可`.** The lead reads the whole
   diff at its head and writes the record as a comment on the PR headed `省略と見積もり`: the head SHA, what changed, what was
   checked, each skipped skill, the reason and the expected return. The automation can rewrite the body, so the comment is
   the copy that lasts. Where `AGENTS.md` requires the record in the body, write it there too, and before the merge check that it is
-  still there and that a CI run the edit started, if any, is green. When the stricter rule *Choice of reviews* is on, its §3 applies here too. The comment stands in for the review records only when all of
+  still there and that a CI run the edit started, if any, is green. When the stricter rule *Choice of reviews* is on, its §3 applies here too. The comment stands in for the review records and the report only when all of
   these hold; the other items of this section apply unchanged.
-  - The PR and every commit on it come from the automation. The commands print `true`, then the author, the committer and
-    the signature check of each commit: the bot, `web-flow` or the bot, `true`. With any other line, the PR goes through both reviews first.
+  - The PR and every commit on it come from the automation. The commands print `true` and the bot, then the author, the committer and
+    the signature check of each commit: the same bot, `web-flow` or that bot, `true`. With anything else, the PR goes through both reviews first.
 
     ```sh
-    gh pr view <PR> --json author --jq .author.is_bot
+    gh pr view <PR> --json author --jq '.author | "\(.is_bot) \(.login)"'
     gh api --paginate "repos/{owner}/{repo}/pulls/<PR>/commits" --jq '.[] | "\(.author.login) \(.committer.login) \(.commit.verification.verified)"'
     ```
 

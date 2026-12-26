@@ -36,15 +36,15 @@ gh pr checks <PR> --json name,state,link
   「省略と見積もり」の節の形でだけ受ける（`/cluster-worker` §5）。最後のレビューの後に足した commit（CI の直し、取り込みの
   解き方を含む）がレビューされている。取り込みや衝突の解消で機能・テストの意味を変える直しを積んでいたら、その直しだけを
   レビューに掛けさせてから merge する。記録が無ければ列に入れない。merge 済みで記録が無いものは事後レビューに回す。
-- **自動の PR（Dependabot など）には、その記録を書く worker がいない。** 統括がその head の差分を全部読み、「省略と見積もり」を
+- **自動の PR（Dependabot など）には、その記録を書き「merge 可」を送る worker がいない。** 統括がその head の差分を全部読み、「省略と見積もり」を
   見出しにした PR のコメントに記録を書く。head の SHA、何が変わったか、何を確かめたか、省いたスキルのそれぞれ、理由、見積もりを
   書く。本文は自動の側が書き直すことがあるので、残る写しはコメントである。`AGENTS.md` が本文への記録を求める所では、本文にも
-  同じ記録を書き、merge の前に、残っていることと、その編集で CI が起動したなら緑であることを確かめる。厳しい規則 *Choice of reviews* が有効なら、その §3 をここにも当てる。コメントがレビューの記録の代わりになるのは、次がすべて成り立つときだけである。この節のほかの項は、そのまま当てる。
-  - PR と、その commit のすべてが、自動のものである。次の命令は `true` と、commit ごとの作者・committer・署名の確かめを出す。
-    順に、bot、`web-flow` か bot、`true` である。違う行が在れば、その PR を先に両方のレビューに掛ける。
+  同じ記録を書き、merge の前に、残っていることと、その編集で CI が起動したなら緑であることを確かめる。厳しい規則 *Choice of reviews* が有効なら、その §3 をここにも当てる。コメントがレビューの記録と「merge 可」の報告の代わりになるのは、次がすべて成り立つときだけである。この節のほかの項は、そのまま当てる。
+  - PR と、その commit のすべてが、自動のものである。次の命令は `true` と bot の名前、続けて commit ごとの作者・committer・署名の確かめを出す。
+    順に、同じ bot、`web-flow` かその bot、`true` である。それ以外が出たら、その PR を先に両方のレビューに掛ける。
 
     ```sh
-    gh pr view <PR> --json author --jq .author.is_bot
+    gh pr view <PR> --json author --jq '.author | "\(.is_bot) \(.login)"'
     gh api --paginate "repos/{owner}/{repo}/pulls/<PR>/commits" --jq '.[] | "\(.author.login) \(.committer.login) \(.commit.verification.verified)"'
     ```
 
