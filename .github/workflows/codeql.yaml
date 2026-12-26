@@ -150,7 +150,7 @@ jobs:
           cache: "false"
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: go
           config-file: ./.github/codeql/codeql-config.yml
@@ -164,7 +164,7 @@ jobs:
         run: GOWORK=off go build ./...
 
       - name: Analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: codeql-go
           upload: never
@@ -282,14 +282,14 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: actions
           config-file: ./.github/codeql/codeql-config.yml
           build-mode: none
 
       - name: Analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: codeql-actions
           upload: never
@@ -424,7 +424,7 @@ jobs:
           path: ${{ runner.temp }}/codeql-sarif
 
       - name: Upload SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/codeql-sarif
           category: codeql-${{ matrix.language }}
