@@ -12,7 +12,7 @@ You have been invoked via `/commit`. Argument string: `$ARGUMENTS`
 
 This command analyzes uncommitted changes in the working tree and produces one or more git commits with appropriate granularity and the project's prefix convention. All commit messages are in Japanese, per `CLAUDE.md`.
 
-This command runs no checks. CI runs them.
+This command runs no checks. CI runs them. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 The only check that `git commit` starts is the message check (`commit-msg` in `.lefthook.yaml`). The hook starts its tool in a container by default. In a window that runs tools on the host, prefix the command: `RUNNER_MODE=host git commit`.
 

@@ -497,7 +497,7 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-`make ai-go-fmt` formats the Go under `scripts/`. This step runs no checks. CI runs them.
+`make ai-go-fmt` formats the Go under `scripts/`. This step runs no checks. CI runs them. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 If anything was not run locally, **say so in the PR**. Silence reads as "verified".
 

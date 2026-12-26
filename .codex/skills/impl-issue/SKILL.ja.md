@@ -455,7 +455,7 @@ make ai-pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
 
 ## 手順 6 —— 手元のゲート
 
-`make ai-go-fmt` が `scripts/` の Go を整形する。この手順は検査を走らせない。検査は CI が走らせる。
+`make ai-go-fmt` が `scripts/` の Go を整形する。この手順は検査を走らせない。検査は CI が走らせる。検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。
 
 ローカルで走らせなかったものがあるなら、**PR にそう書く**。沈黙は「検証済み」と読まれる。
 

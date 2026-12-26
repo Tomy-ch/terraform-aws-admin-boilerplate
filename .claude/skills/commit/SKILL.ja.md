@@ -6,7 +6,7 @@
 
 このコマンドは、作業ツリーの未コミットの変更を分析し、適切な粒度とプロジェクトの接頭辞の規約で1つ以上の git commit を作る。commit message は `CLAUDE.md` に従い、すべて日本語で書く。
 
-このコマンドは検査を走らせない。検査は CI が走らせる。
+このコマンドは検査を走らせない。検査は CI が走らせる。検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。
 
 `git commit` が起動する検査は、message の検査（`.lefthook.yaml` の `commit-msg`）だけである。hook は既定でコンテナの中で道具を起動する。道具を host で動かす窓では、`RUNNER_MODE=host git commit` のように前に付ける。
 
