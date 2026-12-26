@@ -1,7 +1,7 @@
 ---
 name: scaffold-test
 description: >-
-  Generate a Go unit test file for an existing function / method under `scripts/`, following the viewpoints declared by the nearest ancestor README's Test Strategy section — which for this repository is `scripts/README.md`, the one place that owns them. One `TestXxx` per function or method: 1:1, no bundling. **Whether the frame exists is enforced by `make test-mapping` in pre-commit and CI** — a commit that lacks the frame does not pass. Whether the frame's content actually exercises its subject is invisible to the tool; `/test-review` Lens 5 audits that. Use it whenever a new or changed subject needs unit tests, or someone asks 「テストを書いて」「テストを追加して」. Read-only on implementation code — never edits the subject under test. Do NOT use it to review existing tests (`test-review`).
+  Generate a Go unit test file for an existing function / method under `scripts/`, following the viewpoints declared by the nearest ancestor README's Test Strategy section — which for this repository is `scripts/README.md`, the one place that owns them. One `TestXxx` per function or method: 1:1, no bundling. **Whether the frame exists is enforced by `make test-mapping` in CI** — a change that lacks the frame does not pass. Whether the frame's content actually exercises its subject is invisible to the tool; `/test-review` Lens 5 audits that. Use it whenever a new or changed subject needs unit tests, or someone asks 「テストを書いて」「テストを追加して」. Read-only on implementation code — never edits the subject under test. Do NOT use it to review existing tests (`test-review`).
 ---
 
 # Scaffold Test
@@ -140,7 +140,7 @@ Rules for mapping viewpoints to a concrete test file skeleton.
    cannot be verified and cannot be reached** (such as a helper whose failure path calls `tb.Fatalf`); even then, declare the
    `TestXxx` with the conventional name and write `t.Skip("<why-it-cannot-be-verified>")`. **"Another test covers it" is not an exemption** —
    it stays green after that test shrinks.
-   **`make test-mapping` checks whether the frame exists** (pre-commit in `.lefthook.yaml` and
+   **`make test-mapping` checks whether the frame exists** (CI runs it in
    `.github/workflows/go-test.yaml`). The tool's doc comment owns the details of the judgment; do not copy them here.
    **The tool accepts the same range as rule 1.** For an exported subject it passes when **exactly one** of `TestFoo` and `Test_Foo`
    (for methods, `TestT_Bar` and `Test_T_Bar`) exists; having both is a violation.

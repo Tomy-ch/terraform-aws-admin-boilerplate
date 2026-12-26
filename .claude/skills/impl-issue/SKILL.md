@@ -602,13 +602,7 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-`make ai-go-fmt`, then `lefthook run pre-commit --force`. This runs all of `.lefthook.yaml`'s `pre-commit`
-in parallel — **do not replace it with a hand-enumerated list**. Replacing it silently drops newly added
-checks from this path.
-
-A `🥊` in the summary is a failure (it is easy to mistake, being the same emoji as the banner's). Piping the
-output loses the exit code, so read the verdict from the summary's marks or from the exit code without a
-pipe (`repo-ops` §9).
+`make ai-go-fmt` formats the Go under `scripts/`. This step runs no checks. CI runs them.
 
 If anything was not run locally, **say so in the PR**. Silence reads as "verified".
 

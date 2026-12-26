@@ -173,7 +173,7 @@ commit しない。原因に判断を要するなら、保留へ戻す。
 
 ### 6. commit
 
-commit の仕組み（接頭辞の規約、分割中の `--no-verify`、`Co-Authored-By` の footer、
+commit の仕組み（接頭辞の規約、`Co-Authored-By` の footer、
 保護ブランチの禁止、push の前の確認、base = 最新の release/*、git の identity）は
 **`commit` スキルが正本である**。ここに再掲せず、`commit` の規約に従う。full-apply に
 固有の点だけを書く。

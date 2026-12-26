@@ -262,10 +262,10 @@ git push
 
 push が失敗したら（non-fast-forward、権限の拒否、ネットワークのエラーなど）、エラーをそのままユーザーへ報告して止まる。自動で回復しようとしない。
 
-### pre-push が見るのは秘密の混入だけである
+### pre-push が見るもの
 
-`pre-push` は `make secret-scan` と `make trufflehog-scan` だけを走らせる（`.lefthook.yaml`）。**重いゲートはここを通らない。**
-それらは `pre-commit` と CI が持つので、push は「最後の検査」ではない。
+`pre-push` が走らせるのは、push の後に見つけても遅いものだけである。秘密の走査、commit message、workflow の形
+（`.lefthook.yaml`）。**ほかの検査はここを通らない。** それらは CI が持つので、push は「最後の検査」ではない。
 
 混入を検出した場合の第一手は当該資格情報の**失効**であり、履歴からの除去ではない
 （[ADR-0302](../../../docs/adr/0302-secret-leak-detection.md) 決定4）。push 済みであれば、
