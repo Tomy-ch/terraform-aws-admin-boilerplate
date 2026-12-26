@@ -72,6 +72,51 @@ func freeSoon(t *testing.T, lock string) bool {
 	return lockFree(t, lock)
 }
 
+// lingerTurns は、linger の子孫が待つ回数の上限です（1回は 0.02 秒以上）。freeSoon の2秒より十分に長く置く。
+const lingerTurns = 3000
+
+// linger は、段が終わった後も錠の fd を持って残る子孫です。script はそれを起こす sh の台本で、子孫は end が在るか、
+// 一時ディレクトリが消えるか、上限の回数を待ち切れば抜ける。待ち切ったときは expired を残す。
+type linger struct {
+	script, end, expired string
+}
+
+func newLinger(t *testing.T, turns int) linger {
+	t.Helper()
+	dir := t.TempDir()
+	l := linger{end: filepath.Join(dir, "end"), expired: filepath.Join(dir, "expired")}
+	t.Cleanup(func() { _ = os.WriteFile(l.end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
+	l.script = fmt.Sprintf("(i=0; while [ -d '%s' ] && [ ! -e '%s' ]; do "+
+		"[ \"$i\" -lt %d ] || { : > '%s'; exit 1; }; i=$((i+1)); sleep 0.02; done) >/dev/null 2>&1 &", dir, l.end, turns, l.expired)
+
+	return l
+}
+
+// release は、子孫を終わらせ、lock の錠が取れるようになることと、子孫が待ちの上限で抜けたのではないことを確かめます。
+// 上限の印は錠が外れた後に見る。先に見ると、見た直後に上限に達した子孫を見落とす。
+func (l linger) release(t *testing.T, lock string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(l.end, nil, 0o600))
+	require.Eventually(t, func() bool { return lockFree(t, lock) }, 10*time.Second, 20*time.Millisecond)
+	assert.NoFileExists(t, l.expired, "子孫が、終わらせる前に待ちの上限に達した")
+}
+
+func Test_linger(t *testing.T) {
+	t.Parallel()
+
+	t.Run("終わらせなくても、上限の回数を待ち切れば印を残して抜ける", func(t *testing.T) {
+		t.Parallel()
+		l := newLinger(t, 1)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		require.NoError(t, exec.CommandContext(ctx, "sh", "-c", l.script+" wait").Run())
+
+		assert.FileExists(t, l.expired)
+		assert.NoFileExists(t, l.end)
+	})
+}
+
 // fakeDocker は、起動した段と operand を記録します。images はイメージの名前から label のハッシュへの写しで、既定の
 // 組み立てでは lose が偽なら登録し、appear が真なら台本の終わり方によらず登録する。
 type fakeDocker struct {
