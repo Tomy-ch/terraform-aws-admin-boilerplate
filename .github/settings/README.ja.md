@@ -131,12 +131,14 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 2. その Pull Request の木で、管理者の資格情報を使い、`lines` だけを差し替える。実態の承認者数を下げているときは `make setup-branch-protection-apply` を使わない。承認者数も宣言の値へ戻すためである（「実態の承認者数だけを下げる」）
 
    ```sh
-   RULESET_ID=$(gh api 'repos/{owner}/{repo}/rulesets' --jq '.[] | select(.name == "lines") | .id')
-   gh api -X PUT "repos/{owner}/{repo}/rulesets/$RULESET_ID" --input .github/settings/rulesets/lines.json
+   RULESET_ID=$(gh api 'repos/{owner}/{repo}/rulesets?includes_parents=false&per_page=100' \
+     --jq '[.[] | select(.name == "lines") | .id] | if length == 1 then .[0] else error("lines is not exactly one") end') &&
+     gh api -X PUT "repos/{owner}/{repo}/rulesets/$RULESET_ID" --input .github/settings/rulesets/lines.json
    ```
 
 3. すぐにその Pull Request を merge し、merge した後の木で `make repo-settings-drift` を実行する
-4. 開いている Pull Request のそれぞれに線を取り込んで push する。走り直すだけでは、旧い merge の結果の workflow を使い続けて旧い名前を報告することがある
+4. Pull Request を受け付けているほかの線のすべてに、線ごとに1つの Pull Request で改名を入れる。ruleset はすべての線に一度に効き、改名の無い線は旧い名前を報告し続けるので、ほかの変更を merge できない。新しい線は release_base のデプロイブランチから切るので、切る前に改名を昇格する
+5. 線宛の開いている Pull Request のそれぞれに、その線を取り込んで push する。昇格の Pull Request には何も要らない。その ruleset はこの context を required としない。走り直すだけでは、旧い merge の結果の workflow を使い続けて旧い名前を報告することがある
 
 1回の要求が required の検査の一覧の全体を置き換えるので、required の検査が無い瞬間はありません。手順2の後に merge できなくなったら、線の木で手順2をもう一度実行して旧い名前へ戻します。
 

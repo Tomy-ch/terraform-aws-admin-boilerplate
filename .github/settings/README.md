@@ -129,12 +129,14 @@ A Pull Request that renames the job behind the required context of `lines.json` 
 2. In the tree of that Pull Request, replace only `lines` with administrator credentials. Do not use `make setup-branch-protection-apply` when the actual required approval count is lowered: it also restores that count ("Lowering only the actual required approval count")
 
    ```sh
-   RULESET_ID=$(gh api 'repos/{owner}/{repo}/rulesets' --jq '.[] | select(.name == "lines") | .id')
-   gh api -X PUT "repos/{owner}/{repo}/rulesets/$RULESET_ID" --input .github/settings/rulesets/lines.json
+   RULESET_ID=$(gh api 'repos/{owner}/{repo}/rulesets?includes_parents=false&per_page=100' \
+     --jq '[.[] | select(.name == "lines") | .id] | if length == 1 then .[0] else error("lines is not exactly one") end') &&
+     gh api -X PUT "repos/{owner}/{repo}/rulesets/$RULESET_ID" --input .github/settings/rulesets/lines.json
    ```
 
 3. Merge the Pull Request immediately, and run `make repo-settings-drift` in the merged tree
-4. Merge the line into each open Pull Request and push. A rerun alone can keep using the workflow of the old merge result, which reports the old name
+4. Bring the rename into every other line that still takes Pull Requests, with one Pull Request per line. The ruleset covers all lines at once, and a line without the rename keeps reporting the old name, so nothing else can be merged into it. A new line is cut from the release_base deploy branch, so promote the rename before cutting one
+5. Merge the line into each open Pull Request that targets it, and push. Promotion Pull Requests need nothing: their rulesets do not require this context. A rerun alone can keep using the workflow of the old merge result, which reports the old name
 
 One request replaces the whole list of required checks, so there is no moment without a required check. If the Pull Request cannot be merged after step 2, run step 2 again in the tree of the line to return to the old name.
 
