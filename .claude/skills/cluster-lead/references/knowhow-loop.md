@@ -35,7 +35,7 @@ For each reply, check the skill set and the owning documents with `rg`.
 
 | Contents | Where it goes |
 | --- | --- |
-| A worker's hands-on practice that holds in any repository (git and PRs, reviews, the shell). Practice not limited to clusters also goes here (the `references/` of `/cluster-worker` are read by single windows too) | The matching common file in the `references/` of `/cluster-worker` |
+| A worker's hands-on practice that holds in any repository (git and PRs, reviews, the shell). Practice not limited to clusters also goes here (the `references/` of `/cluster-worker` are read by single windows too) | The matching file in the table at the top of `/cluster-worker` |
 | Hands-on practice specific to this repository (a command, a path, an ADR number, a check name) | The matching section of `local.md`, or the matching file of `local.md` *Local files* |
 | The lead's judgments (merge order, how to consult the owner, approval lines) and operations | The body or `references/` of `/cluster-lead` |
 | Setup and cleanup | `/cluster-bootstrap` |
@@ -43,9 +43,6 @@ For each reply, check the skill set and the owning documents with `rg`.
 | Anything that changes a rule itself (ADR or `AGENTS.md` wording) | Do not fold it in. Raise it to the owner as a stop point |
 | Circumstances specific to a person or machine (paths under the home directory, accounts, session IDs, the lead's private helpers) | Do not fold it in |
 
-- **Keep the common files free of anything specific to a repository.** The common files are the ones whose name is none of
-  `local.md` and `local-*`, translations included. Several repositories hold the same common files, and only the one that `local.md`
-  *Names* says edits them does so. Elsewhere, do not edit them; write the item in the report to the owner.
 - **If a document already owns it, point to it instead of copying.** Copying a rule owned by `AGENTS.md`, an ADR or a
   README into a skill means the skill does not move when the canonical moves.
 - When several workers return the same thing, fold it into one line, or split it by angle per destination (the event

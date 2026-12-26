@@ -212,7 +212,7 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 | `/settle-comments` の範囲の確認 | 範囲と適用の形 | 常設の答え: `--apply` と、範囲（リリース線との差分で変わったファイル）を引数で渡す |
 | `AGENTS.md` *停止点* | amend の後の既存の PR への push ほか、停止点の全部 | 所有者のまま |
 
-- 1列目は、段をその働きで名指す。段の番号はリポジトリごとに違うからである。
+- 1列目は、段をその働きで名指す。
 - `local.md` *常設の答えに足す行* の行も、この表の一部である。そこの行で、公開・merge・レビューの選択・
   計画・委任・issue を閉じることについて、より厳しい規則を有効にすることもできる。それぞれが何を変えるかは `.claude/skills/cluster-bootstrap/references/stricter-rules.md` が持つ。
 - フラグ（`--apply`・`--codex-model`）は、それを受け取るスキルにだけ渡す。書く前の確認を `AGENTS.md` が求めるなら、フラグは

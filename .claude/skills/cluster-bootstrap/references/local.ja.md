@@ -2,9 +2,8 @@
 
 # このリポジトリに固有のもの（クラスタ）
 
-クラスタの3つのスキルと共通の references は、節の名前でここを指す。それらを使うリポジトリは、どれも同じ節の名前のファイルを
-持つ。足すものの無い節には「無し」と書く。規則そのものは所有する文書に置いたままにし、ここには、どの命令・パス・文書が
-その役を担うかだけを書く。
+クラスタの3つのスキルとその references は、節の名前でここを指す。足すものの無い節には「無し」と書く。
+規則そのものは所有する文書に置いたままにし、ここには、どの命令・パス・文書がその役を担うかだけを書く。
 
 ## 名前
 
@@ -15,11 +14,10 @@
 | 保護ブランチのパターン | `.github/settings/branches.json` |
 | ruleset | `.github/settings/rulesets/common.json`: merge の方式は merge だけ。push で承認は外れる。code owner の在るパス（`.github/CODEOWNERS`）を変える PR（pin のファイルを変える Dependabot の PR など）は、その承認を待つことがある。承認するのは所有者で、待っているかは PR ごとに見る。`.github/settings/rulesets/lines.json`: リリース線は最新の base を求めない |
 | commit message の検査 | `commitlint.config.js` |
-| 共通のファイルをここで直すか | 直す。ほかのリポジトリは、そのまま受け取る |
 
 ## AGENTS.md の節
 
-共通のファイルが使う名前は、ここでは `AGENTS.md` の見出しそのものである: *手を止めてよい場所*（*停止点*・*トリップワイヤ*・
+クラスタの3つのスキルとその references が使う名前は、ここでは `AGENTS.md` の見出しそのものである: *手を止めてよい場所*（*停止点*・*トリップワイヤ*・
 *それ以外* を含む）、*何を推奨するか*、*レビューの段取り*（*レビューへの応答は、それ自体が未レビューである* を含む）、*使うコマンド*、*Git 規約*、*言語*、*保護された文書*。
 
 ## 作業場所
@@ -56,7 +54,7 @@
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
 - commit で hook を走らせる（`RUNNER_MODE=host git commit`）。merge commit も含めて、どの commit にも `--no-verify` を付けない。
 - push の hook は、push のたびに手元で走らせる。CI に任せない。push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
-  違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
+  違えると pre-push の走査が docker で走る。pre-push のログに docker が出たら host になっていない。
 - 取り消された sibling の run の規則が当たるのは、CI Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
   （ADR-0603 決定17）。
 - 補助のスクリプトは `/usr/bin/python3 -I` で走らせる（`.claude/skills/cluster-worker/references/local-checks.md` §8）。
@@ -137,6 +135,7 @@
   fi
   ```
 
+- クラスタを閉じるときに、`make tool-image-prune` を1回打つ。14日使われていない道具の共有のイメージを消し、使用中のものは残す。
 - `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を /compact したか閉じたときで、よそへ
   移ったときではない。よそへ写したものは読まれない。統括は、打刻が1つも残っていなくなってから worktree を外す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。

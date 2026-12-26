@@ -1,8 +1,7 @@
 # What is specific to this repository (cluster)
 
-The three cluster skills and their common references point here by section name. Every repository that uses them has a file
-with the same section names. A section with nothing to add says `無し`. The rules themselves stay with the documents that own
-them; this file only says which command, path or document plays each part here.
+The three cluster skills and their references point here by section name. A section with nothing to add says `無し`. The rules
+themselves stay with the documents that own them; this file only says which command, path or document plays each part here.
 
 ## Names
 
@@ -13,11 +12,10 @@ them; this file only says which command, path or document plays each part here.
 | Protected branch patterns | `.github/settings/branches.json` |
 | Rulesets | `.github/settings/rulesets/common.json`: the merge method is merge only; a push dismisses approvals. A PR that changes a path with a code owner (`.github/CODEOWNERS`), such as a Dependabot PR on a pin file, can wait for that approval, which the owner gives; see on each PR whether it does. `.github/settings/rulesets/lines.json`: a release line does not require an up-to-date branch |
 | Commit message check | `commitlint.config.js` |
-| Whether the common files are edited here | Yes. The other repositories receive them as they are |
 
 ## AGENTS.md sections
 
-The names the common files use are the headings of `AGENTS.md` here: *Where you may stop* (with *Stop points*, *Trip-wires* and
+The names the three cluster skills and their references use are the headings of `AGENTS.md` here: *Where you may stop* (with *Stop points*, *Trip-wires* and
 *Everything else*), *What to recommend*, *Review arrangement* (with *A response to review is itself unreviewed*), *Commands to use*, *Git conventions*, *Language* and
 *Protected documents*.
 
@@ -56,7 +54,7 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
 - Commits run the hooks: `RUNNER_MODE=host git commit`. Do not put `--no-verify` on any commit, merge commits included.
 - The push hooks run locally on every push; they are not left to CI. Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
-  misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
+  misspell it, the pre-push scans run in docker. If docker appears in the pre-push log, you are not on host.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
   (ADR-0603 decision 17).
 - Run helper scripts with `/usr/bin/python3 -I` (`.claude/skills/cluster-worker/references/local-checks.md` §8).
@@ -140,6 +138,7 @@ When the PR touched a file that the promotion admission reads
   fi
   ```
 
+- Run `make tool-image-prune` once when the cluster closes. It removes the shared tool images not used for 14 days and keeps the ones in use.
 - When `tmp/closed-loop/staged/` still holds a stamp, say so in the report. A hook collects it when the window is compacted
   or closed in that worktree, not when it moves away, and a copy elsewhere is not read. The lead removes the worktree once no stamp is left in it.
 - Untracked tool workspaces that may remain are `.mise/` and the like.
