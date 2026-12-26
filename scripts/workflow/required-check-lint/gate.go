@@ -441,8 +441,8 @@ type rulesetTarget struct {
 	deploy branchdecl.DeployBranch
 }
 
-// targetOf は、ruleset の宣言 file の対象を、ファイル名（線の役割かデプロイブランチの名前）から返します。どちらでも
-// なければ ok は false。
+// targetOf は、file の名前から .json を除いたものが線の役割か、env を持つデプロイブランチの名前なら、その対象を返します。
+// どちらでもなければ ok は false。
 func targetOf(file string, b branchdecl.Branches) (rulesetTarget, bool) {
 	name := strings.TrimSuffix(filepath.Base(file), ".json")
 	if slices.Contains(branchdecl.Roles(), name) {
@@ -515,8 +515,7 @@ func canonicalSet(b branchdecl.Branches) func(string) string {
 	}
 }
 
-// oneDeployBranch は、context を required とする ruleset の宣言 files が、デプロイブランチの ruleset ちょうど1つ（同じ
-// ファイルの重複を除く）であるかを返します。
+// oneDeployBranch は、files のすべてが、env を持つ同じ1つのデプロイブランチを指すかを返します。
 func oneDeployBranch(files []string, b branchdecl.Branches) bool {
 	seen := map[string]bool{}
 	for _, f := range files {
@@ -648,8 +647,8 @@ func directPRFindings(set string, single bool, d wfDoc, pr wfEvent, canon func(s
 	}
 }
 
-// branchMarkerFindings は、pull_request の branches のキー k の行が、印の集合 set と同じ集合の印
-// `# branch-set: <集合>` を持つことを検査します。canon は印の集合を正規の名前へ直す。
+// branchMarkerFindings は、branches のキー k の行が印 `# branch-set: <集合>` を持つことを検査します。set が [setAny]
+// でなければ、canon で正規の名前へ直した印の集合が set と一致することも検査する。
 func branchMarkerFindings(set string, d wfDoc, k *yaml.Node, canon func(string) string, add func(int, string, ...any)) {
 	var m []string
 	if k.Line >= 1 && k.Line <= len(d.lines) {

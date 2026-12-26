@@ -13,8 +13,7 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// rulesetsDir は、ruleset の宣言の置き場。保護対象の種類（線の役割とデプロイブランチ）ごとに `<種類>.json` を1つ持つ
-// （ADR-0603 決定35）。生成する範囲は .github/settings/README.md の rulesets/ 節。
+// rulesetsDir は、人が書く ruleset の宣言の置き場。配置と生成する範囲は .github/settings/README.md の rulesets/ 節。
 const rulesetsDir = ".github/settings/rulesets"
 
 // ruleset の対象の区分。Static Analysis で値の違う規則を分ける。
@@ -214,7 +213,6 @@ func deployContexts(env string, checks checksdecl.Decl) ([]string, error) {
 	return append(out, contextLineGate), nil
 }
 
-// statusCheck は、required の context 1件と、その報告元の app。
 type statusCheck struct {
 	Context       string `json:"context"`
 	IntegrationID int    `json:"integration_id"`

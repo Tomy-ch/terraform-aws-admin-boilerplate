@@ -16,7 +16,6 @@ import (
 // jsonParseFormat は、JSON を読めなかった誤りの文の書式。
 const jsonParseFormat = "JSON の解釈: %v"
 
-// 役割の決まったルールの type。
 const (
 	rulePullRequest  = "pull_request"
 	ruleStatusChecks = "required_status_checks"
@@ -57,7 +56,6 @@ func locateRegion(src []byte, target []string) (regionSpan, error) {
 	return w.spans[0], nil
 }
 
-// regionWalker は、dec で src を読み進め、path が target の配列の範囲を spans へ集めます。
 type regionWalker struct {
 	dec    *json.Decoder
 	src    []byte
@@ -134,7 +132,6 @@ func (w *regionWalker) walkArray(path []string) error {
 	return nil
 }
 
-// lineIndent は、src の offset が在る行の字下げを返します。
 func lineIndent(src []byte, offset int) string {
 	line := src[bytes.LastIndexByte(src[:offset], '\n')+1 : offset]
 	return string(line[:len(line)-len(bytes.TrimLeft(line, " \t"))])
@@ -201,9 +198,9 @@ type rulesetPolicyDecl struct {
 	Rules        []rulesetRule `json:"rules"`
 }
 
-// checkRuleset は保護設定の宣言のうち人が書く部分が、ADR-0603 決定21-23・26・35 の Static Analysis の項目を満たすかを
-// 見ます。enforcement・target・exclude も課す —— どれを緩めても、決定22 の bypass と同じく全ルールが外れる。
-// name はファイル名と等しいことを課す。突合は ruleset を名前で対応させる。
+// checkRuleset は、人が書く宣言が ADR-0603 決定21-23・26・35 の検査項目を満たすかを確かめます。
+// enforcement・target・exclude も課す —— 緩めると、保護対象にどのルールも効かなくなる。
+// name は突合のキーなので、ファイル名から .json を除いた名前と一致させる。
 func checkRuleset(src []byte, spec rulesetSpec) error {
 	var decl rulesetPolicyDecl
 	if err := json.Unmarshal(src, &decl); err != nil {

@@ -16,7 +16,6 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// requirementEnvs は、総当たりの宣言が持つデプロイブランチと env。
 var requirementEnvs = []branchdecl.DeployBranch{
 	{Branch: "admin", Env: "admin"}, {Branch: "security", Env: "security"}, {Branch: "log-archive", Env: "log-archive"},
 	{Branch: "production", Env: "prd"}, {Branch: "staging", Env: "stg"}, {Branch: "develop", Env: "dev"},
@@ -67,7 +66,7 @@ func mustReplace(t *testing.T, src, from, to string) string {
 	return out
 }
 
-// Test_rulesetRequirements は、どの種類の ruleset のどの要求を1つ外しても、そのファイルを名指して落ちることを固定します。
+// Test_rulesetRequirements は、各 ruleset を1つずつ壊し、そのファイルを名指して落ちることを確かめます。
 func Test_rulesetRequirements(t *testing.T) {
 	t.Parallel()
 

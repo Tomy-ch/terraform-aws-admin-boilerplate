@@ -61,7 +61,7 @@ jobs:
 
 // editorconfig-checker-enable
 
-// writeRepo は、release.json を release とし、ほかの ruleset の宣言を生成どおりに置いた宣言の一式を建てます。
+// writeRepo は、release.json だけを差し替えられる宣言の一式を建てます。
 func writeRepo(t *testing.T, release string) string {
 	t.Helper()
 	root := t.TempDir()

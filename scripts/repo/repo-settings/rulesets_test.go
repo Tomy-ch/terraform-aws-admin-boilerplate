@@ -81,7 +81,6 @@ var (
 
 	mainContexts = []string{"deploy-source-check-x", "plan-x-identity", "plan-x-workload", contextLineGate}
 
-	// branchesFixture と checksFixture が求める3つの宣言。stale の2つは対象だけが古い。
 	releaseFixture = rulesetFixture("release", "refs/heads/release/**/*", true, contextGate)
 	hotfixFixture  = rulesetFixture("hotfix", "refs/heads/hotfix/**/*", true, contextGate)
 	mainFixture    = rulesetFixture("main", "refs/heads/main", false, mainContexts...)
