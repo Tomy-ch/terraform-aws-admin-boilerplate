@@ -1,6 +1,6 @@
 # Terraform vocabulary
 
-How to read node names and edge kinds in the graph `make graphify` builds (`tmp/graphify/graphify-out/graph.json`).
+How to read node names and edge kinds in the graph `make graphify-update` builds (`tmp/graphify/graphify-out/graph.json`).
 Extraction uses tree-sitter's HCL AST and uses no LLM.
 
 ## Nodes

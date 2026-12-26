@@ -1,4 +1,7 @@
 name: Removal Gate
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # 取り除きに関わるかで選ぶ検査（checks.json の select）をまとめて起動する（ADR-0603 決定17）。GitHub の paths では表せない選び方
 # なので、線への Pull Request で常に起動し、gate と同じ判定で、関わるときだけ呼ぶ。Pull Request でない起動では、絞らずに呼ぶ。
@@ -6,7 +9,7 @@ name: Removal Gate
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

@@ -122,7 +122,7 @@ A short prose section calling out:
 
 ## Step 7. Verify with Markdown Lint (only when `--output=file`)
 
-For file output, pass the confirmed output path as the single `MD_GLOBS` value to `make ai-md-fix` and then `make ai-md-lint`. Read the full result, correct remaining violations in the report and repeat until lint passes. Report unexpected side effects.
+For file output, pass the confirmed output path as the single `MD_GLOBS` value to `make ai-md-fix` and then `make ai-md-lint`. Run each once at the end. Read the full result, correct remaining violations in the report by hand, and report the fixes as 「CI で確かめる」. Report any unexpected side effects. `tmp/` is excluded from the lint, there and in CI, so skip this for an output under it and say it was not linted. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 When `--output=inline`, skip this step (no file was written).
 
@@ -145,5 +145,5 @@ Before reporting completion, confirm:
 - [ ] Dependencies detected per the documented rules (self-refs excluded; broken edges recorded)
 - [ ] Report contains Summary, Inventory Tables, Dependency Graph (Mermaid), Notes
 - [ ] Standalone entries appear as isolated nodes in the graph
-- [ ] If `--output=file`, the file was written and `make ai-md-lint` exits cleanly
+- [ ] If `--output=file`, the file was written, and either `make ai-md-lint` ran once on it with later fixes reported as 「CI で確かめる」, or, under `tmp/`, it was reported as not linted
 - [ ] If `--output=file`, no other path outside the confirmed output was modified

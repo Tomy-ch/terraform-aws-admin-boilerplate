@@ -4,10 +4,10 @@
 ## make setup-host-tools-install が mise.toml の版で入れる。
 
 .PHONY: node-tools-lock ## docker/tools/node の lockfile を package.json から作り直す
-.PHONY: node-tools-lock-check ## docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI/hook用）
+.PHONY: node-tools-lock-check ## docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI用）
 .PHONY: node-tools-image-check ## node_tools のイメージを組み、pnpm の照合と lockfile の frozen install を実際に通す
 .PHONY: pin-pnpm-resolve ## mise.toml の pnpm の版と配布物の sha256 を Dockerfile へ書く
-.PHONY: pin-pnpm-check ## Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用）
+.PHONY: pin-pnpm-check ## Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI用）
 
 node-tools-lock:
 	@pnpm -C $(NODE_TOOLS_DIR) install --lockfile-only
@@ -27,9 +27,10 @@ pin-pnpm-check:
 
 ## pin-pnpm-check と node-tools-lock-check は通信や照合の手前までしか見ない。配布物の sha256 と
 ## lockfile の integrity の照合は、イメージを組んだときにだけ走る。キャッシュした層では照合が
-## 走らないので --no-cache で組む。
+## 走らないので、層の cache を使わずに組む。渡す文脈は、ツールランナーの起動と同じ読み取りが選んだファイルだけである。
+# host(toolchain/compose-run): docker — ツールランナーの起動と同じ文脈で、イメージを組む
 node-tools-image-check:
-	@docker build --no-cache --target node_tools -f docker/tools/Dockerfile -t node-tools-image-check .
+	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,check-build -target node_tools -tag node-tools-image-check node_tool_runner)
 
 .PHONY: mise-npm-disabled-check ## mise が mise.toml の npm: の道具を入れる対象にしていないか検証
 

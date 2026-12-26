@@ -160,10 +160,10 @@ func Test_run_changes_removal(t *testing.T) {
 			always := done(1, ".github/workflows/always.yaml", "success")
 			removal := done(2, ".github/workflows/"+checktriggers.RemovalWorkflow, "skipped")
 			always.HeadSHA, removal.HeadSHA = head, head
-			list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request", base: prTarget}, runs(always, removal))
+			list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request"}, runs(always, removal))
 			api, _ := fakeAPI(list)
 			var w bytes.Buffer
-			err := runWith([]string{"poll", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", prTarget}, hostGit(dir), ciEnv, &w, api, newFakeClock().clock())
+			err := runWith([]string{"poll", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", prTarget}, hostGit(dir), prEnv(t, head), &w, api, newFakeClock().clock())
 			require.ErrorIs(t, err, errFailed)
 			assert.Contains(t, w.String(), "| removed | はい | はい | skipped（試行 1） | ❌ |")
 			assert.Contains(t, w.String(), "取り除きに関わる: はい")
@@ -669,6 +669,33 @@ func Test_section_attribute(t *testing.T) {
 	}
 }
 
+func Test_selectChecks_baseSelect(t *testing.T) {
+	t.Parallel()
+	b, err := branchdecl.Read(filepath.Join(writeBranches(t), "branches.json"))
+	require.NoError(t, err)
+	base := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Select: checksdecl.SelectRemoval}}}
+	tree := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Paths: []string{"never/**"}}}}
+	for name, touched := range map[string]bool{"関われば選ぶ": true, "関わらなければ選ばない": false} {
+		t.Run("base が取り除きで選ぶ検査を木が paths で選ぶ形に変えても、変更が取り除きに"+name, func(t *testing.T) {
+			t.Parallel()
+			got, err := selectChecks(tree, checksdecl.Change{Files: []string{"tool/a.go"}, RemovalTouched: touched}, prTarget, selector{base, b}, selector{tree, b})
+			require.NoError(t, err)
+			if touched {
+				assert.Equal(t, []string{"removed"}, got)
+				return
+			}
+			assert.Empty(t, got)
+		})
+	}
+}
+
+func writeBranches(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir, "branches.json", branchesFixture)
+	return dir
+}
+
 func Test_prChange(t *testing.T) {
 	t.Parallel()
 
@@ -678,6 +705,15 @@ func Test_prChange(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, checksdecl.Change{Files: []string{"x"}}, ch)
 		assert.Empty(t, notes)
+	})
+
+	t.Run("select の検査が base にだけ在っても判定する", func(t *testing.T) {
+		t.Parallel()
+		dir, base, head := selectRepo(t, map[string]string{"tool/a.go": "x\n"}, map[string]string{"tool/a.go": "y\n"})
+		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Select: checksdecl.SelectRemoval}}}
+		ch, _, err := prChange(hostGit(dir), checksdecl.Decl{}, d, options{declRev: base, base: base, head: head}, []string{"tool/a.go"})
+		require.NoError(t, err)
+		assert.True(t, ch.RemovalTouched)
 	})
 
 	t.Run("select の検査があれば判定し、関わるかと理由の行を返す", func(t *testing.T) {

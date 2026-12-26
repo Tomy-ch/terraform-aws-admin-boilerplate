@@ -1,4 +1,7 @@
 name: Repo Lint
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # 木の全体か宣言を読む軽い検査を1つの job に束ねる。部分（.github/settings/checks.json の repo-lint の parts）は、
 # job select が変更から選んだ部分だけを走らせ、空なら全部を走らせる。何をどの部分が見るかは .github/workflows/README.md。
@@ -6,7 +9,7 @@ name: Repo Lint
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'
@@ -183,8 +186,30 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: write
-
+    outputs:
+      actions-lint-comment-status: ${{ steps.actions-lint.outputs.status }}
+      actions-lint-comment-title: ${{ steps.actions-lint.outputs.title }}
+      docker-lint-comment-status: ${{ steps.docker-lint.outputs.status }}
+      docker-lint-comment-title: ${{ steps.docker-lint.outputs.title }}
+      egress-check-comment-status: ${{ steps.egress-check.outputs.status }}
+      egress-check-comment-title: ${{ steps.egress-check.outputs.title }}
+      pin-actions-check-comment-status: ${{ steps.pin-actions-check.outputs.status }}
+      pin-actions-check-comment-title: ${{ steps.pin-actions-check.outputs.title }}
+      pin-images-check-comment-status: ${{ steps.pin-images-check.outputs.status }}
+      pin-images-check-comment-title: ${{ steps.pin-images-check.outputs.title }}
+      pin-runners-check-comment-status: ${{ steps.pin-runners-check.outputs.status }}
+      pin-runners-check-comment-title: ${{ steps.pin-runners-check.outputs.title }}
+      repo-settings-check-comment-status: ${{ steps.repo-settings-check.outputs.status }}
+      repo-settings-check-comment-title: ${{ steps.repo-settings-check.outputs.title }}
+      md-lint-comment-status: ${{ steps.md-lint.outputs.status }}
+      md-lint-comment-title: ${{ steps.md-lint.outputs.title }}
+      typos-comment-status: ${{ steps.typos.outputs.status }}
+      typos-comment-title: ${{ steps.typos.outputs.title }}
+      editorconfig-check-comment-status: ${{ steps.editorconfig-check.outputs.status }}
+      editorconfig-check-comment-title: ${{ steps.editorconfig-check.outputs.title }}
+      tidy-check-comment-status: ${{ steps.tidy-check.outputs.status }}
+      tidy-check-comment-title: ${{ steps.tidy-check.outputs.title }}
+      comment-artifact: ${{ steps.comment-body.outputs.artifact-id }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -340,22 +365,6 @@ jobs:
 
           exit 0
 
-      - name: Comment Actions lint result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:actions-lint'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:actions-lint'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- actions-lint-result -->'
-          status: ${{ steps.actions-lint.outputs.status }}
-          title: "${{ steps.actions-lint.outputs.title || '## ⚠️ Actions Lint: CUT OFF (no result produced)' }}"
-          body-file: /tmp/actions-lint.log
-          details-summary: 'Actions lint log'
-
       - name: Run hadolint
         id: docker-lint
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:docker-lint'))
@@ -376,22 +385,6 @@ jobs:
           fi
 
           exit 0
-
-      - name: Comment Dockerfile lint result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:docker-lint'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:docker-lint'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- dockerfile-lint-result -->'
-          status: ${{ steps.docker-lint.outputs.status }}
-          title: "${{ steps.docker-lint.outputs.title || '## ⚠️ Dockerfile Lint: CUT OFF (no result produced)' }}"
-          body-file: /tmp/hadolint.log
-          details-summary: 'hadolint log'
 
       - name: Check the bullfrog inputs match the SSOT
         id: egress-check
@@ -414,22 +407,6 @@ jobs:
 
           exit 0
 
-      - name: Comment egress result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:egress-check'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:egress-check'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- egress-result -->'
-          status: ${{ steps.egress-check.outputs.status }}
-          title: "${{ steps.egress-check.outputs.title || '## ⚠️ Egress Check: CUT OFF (no result produced)' }}"
-          body-file: /tmp/egress.log
-          details-summary: 'egress log'
-
       - name: Check actions are pinned
         id: pin-actions-check
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-actions-check'))
@@ -450,22 +427,6 @@ jobs:
           fi
 
           exit 0
-
-      - name: Comment pin-actions result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-actions-check'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-actions-check'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- pin-actions-result -->'
-          status: ${{ steps.pin-actions-check.outputs.status }}
-          title: "${{ steps.pin-actions-check.outputs.title || '## ⚠️ Pin Actions Check: CUT OFF (no result produced)' }}"
-          body-file: /tmp/pin-actions.log
-          details-summary: 'pin-actions log'
 
       - name: Check base images are pinned
         id: pin-images-check
@@ -488,22 +449,6 @@ jobs:
 
           exit 0
 
-      - name: Comment pin-images result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-images-check'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-images-check'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- pin-images-result -->'
-          status: ${{ steps.pin-images-check.outputs.status }}
-          title: "${{ steps.pin-images-check.outputs.title || '## ⚠️ Pin Images Check: CUT OFF (no result produced)' }}"
-          body-file: /tmp/pin-images.log
-          details-summary: 'pin-images log'
-
       - name: Check runs-on is pinned
         id: pin-runners-check
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-runners-check'))
@@ -524,22 +469,6 @@ jobs:
           fi
 
           exit 0
-
-      - name: Comment pin-runners result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-runners-check'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-runners-check'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- pin-runners-result -->'
-          status: ${{ steps.pin-runners-check.outputs.status }}
-          title: "${{ steps.pin-runners-check.outputs.title || '## ⚠️ Pin Runners Check: CUT OFF (no result produced)' }}"
-          body-file: /tmp/pin-runners.log
-          details-summary: 'pin-runners log'
 
       - name: Check the settings declarations
         id: repo-settings-check
@@ -562,22 +491,6 @@ jobs:
 
           exit 0
 
-      - name: Comment repo-settings result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:repo-settings-check'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:repo-settings-check'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- repo-settings-result -->'
-          status: ${{ steps.repo-settings-check.outputs.status }}
-          title: "${{ steps.repo-settings-check.outputs.title || '## ⚠️ Repo Settings Check: CUT OFF (no result produced)' }}"
-          body-file: /tmp/repo-settings-check.log
-          details-summary: 'repo-settings log'
-
       - name: Run Markdown lint
         id: md-lint
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:md-lint'))
@@ -598,22 +511,6 @@ jobs:
           fi
 
           exit 0
-
-      - name: Comment Markdown lint result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:md-lint'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:md-lint'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- md-lint-result -->'
-          status: ${{ steps.md-lint.outputs.status }}
-          title: "${{ steps.md-lint.outputs.title || '## ⚠️ Markdown Lint: CUT OFF (no result produced)' }}"
-          body-file: /tmp/md-lint.log
-          details-summary: 'md-lint log'
 
       # 何を見るかと、なぜ要るかは scripts/README.md の adr-lint 行が持つ。
       - name: Run ADR lint
@@ -691,22 +588,6 @@ jobs:
 
           exit 0
 
-      - name: Comment typos result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:hygiene'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:hygiene'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- typos-result -->'
-          status: ${{ steps.typos.outputs.status }}
-          title: "${{ steps.typos.outputs.title || '## ⚠️ Spelling: CUT OFF (no result produced)' }}"
-          body-file: /tmp/typos.log
-          details-summary: 'typos log'
-
       - name: Run editorconfig-checker
         id: editorconfig-check
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:hygiene'))
@@ -727,22 +608,6 @@ jobs:
           fi
 
           exit 0
-
-      - name: Comment editorconfig-checker result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:hygiene'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:hygiene'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- editorconfig-check-result -->'
-          status: ${{ steps.editorconfig-check.outputs.status }}
-          title: "${{ steps.editorconfig-check.outputs.title || '## ⚠️ EditorConfig: CUT OFF (no result produced)' }}"
-          body-file: /tmp/editorconfig.log
-          details-summary: 'editorconfig-checker log'
 
       - name: Tidy (check only)
         id: tidy-check
@@ -765,22 +630,6 @@ jobs:
           fi
 
           exit 0
-
-      - name: Comment tidy result on PR
-        # remover:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:tidy-check'))
-        # remover:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:tidy-check'))
-        # remover:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- go-mod-tidy-check-result -->'
-          status: ${{ steps.tidy-check.outputs.status }}
-          title: "${{ steps.tidy-check.outputs.title || '## ⚠️ Module Tidy Check: CUT OFF (no result produced)' }}"
-          body-file: /tmp/go-mod-tidy.diff
-          details-summary: '📄 go.mod / go.sum diff'
 
       # The checkout must be as clean as it was before the lints, or a later reader cannot tell a
       # real drift from this job's own leftovers. `docker/tools/node/node_modules` is ignored, so anything
@@ -863,3 +712,255 @@ jobs:
             exit 1
           fi
           echo "${n} 個の step を判定しました（選ばれて success: ${picked}）"
+
+      - name: Upload the comment body
+        id: comment-body
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          # remover:replace-begin
+          name: repo-lint-comment${{ inputs.remove_samples && '-removed' || '' }}
+          # remover:replace-with
+          # = name: repo-lint-comment
+          # remover:replace-end
+          path: |
+            /tmp/actions-lint.log
+            /tmp/hadolint.log
+            /tmp/egress.log
+            /tmp/pin-actions.log
+            /tmp/pin-images.log
+            /tmp/pin-runners.log
+            /tmp/repo-settings-check.log
+            /tmp/md-lint.log
+            /tmp/typos.log
+            /tmp/editorconfig.log
+            /tmp/go-mod-tidy.diff
+          if-no-files-found: ignore
+
+  comment:
+    needs: [select, repo-lint]
+    # remover:replace-begin
+    if: always() && github.event_name == 'pull_request' && needs.repo-lint.result != 'skipped' && !inputs.remove_samples
+    # remover:replace-with
+    # = if: always() && github.event_name == 'pull_request' && needs.repo-lint.result != 'skipped'
+    # remover:replace-end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the comment body
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && needs.repo-lint.outputs.comment-artifact != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.repo-lint.outputs.comment-artifact }}
+          path: ${{ runner.temp }}/comment
+          merge-multiple: true
+
+      - name: Comment Actions lint result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:actions-lint'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- actions-lint-result -->'
+          status: ${{ needs.repo-lint.outputs.actions-lint-comment-status }}
+          title: "${{ needs.repo-lint.outputs.actions-lint-comment-title || '## ⚠️ Actions Lint: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/actions-lint.log
+          details-summary: 'Actions lint log'
+
+      - name: Comment Dockerfile lint result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:docker-lint'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- dockerfile-lint-result -->'
+          status: ${{ needs.repo-lint.outputs.docker-lint-comment-status }}
+          title: "${{ needs.repo-lint.outputs.docker-lint-comment-title || '## ⚠️ Dockerfile Lint: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/hadolint.log
+          details-summary: 'hadolint log'
+
+      - name: Comment egress result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:egress-check'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- egress-result -->'
+          status: ${{ needs.repo-lint.outputs.egress-check-comment-status }}
+          title: "${{ needs.repo-lint.outputs.egress-check-comment-title || '## ⚠️ Egress Check: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/egress.log
+          details-summary: 'egress log'
+
+      - name: Comment pin-actions result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-actions-check'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- pin-actions-result -->'
+          status: ${{ needs.repo-lint.outputs.pin-actions-check-comment-status }}
+          title: "${{ needs.repo-lint.outputs.pin-actions-check-comment-title || '## ⚠️ Pin Actions Check: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/pin-actions.log
+          details-summary: 'pin-actions log'
+
+      - name: Comment pin-images result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-images-check'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- pin-images-result -->'
+          status: ${{ needs.repo-lint.outputs.pin-images-check-comment-status }}
+          title: "${{ needs.repo-lint.outputs.pin-images-check-comment-title || '## ⚠️ Pin Images Check: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/pin-images.log
+          details-summary: 'pin-images log'
+
+      - name: Comment pin-runners result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:pin-runners-check'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- pin-runners-result -->'
+          status: ${{ needs.repo-lint.outputs.pin-runners-check-comment-status }}
+          title: "${{ needs.repo-lint.outputs.pin-runners-check-comment-title || '## ⚠️ Pin Runners Check: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/pin-runners.log
+          details-summary: 'pin-runners log'
+
+      - name: Comment repo-settings result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:repo-settings-check'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- repo-settings-result -->'
+          status: ${{ needs.repo-lint.outputs.repo-settings-check-comment-status }}
+          title: "${{ needs.repo-lint.outputs.repo-settings-check-comment-title || '## ⚠️ Repo Settings Check: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/repo-settings-check.log
+          details-summary: 'repo-settings log'
+
+      - name: Comment Markdown lint result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:md-lint'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- md-lint-result -->'
+          status: ${{ needs.repo-lint.outputs.md-lint-comment-status }}
+          title: "${{ needs.repo-lint.outputs.md-lint-comment-title || '## ⚠️ Markdown Lint: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/md-lint.log
+          details-summary: 'md-lint log'
+
+      - name: Comment typos result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:hygiene'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- typos-result -->'
+          status: ${{ needs.repo-lint.outputs.typos-comment-status }}
+          title: "${{ needs.repo-lint.outputs.typos-comment-title || '## ⚠️ Spelling: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/typos.log
+          details-summary: 'typos log'
+
+      - name: Comment editorconfig-checker result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:hygiene'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- editorconfig-check-result -->'
+          status: ${{ needs.repo-lint.outputs.editorconfig-check-comment-status }}
+          title: "${{ needs.repo-lint.outputs.editorconfig-check-comment-title || '## ⚠️ EditorConfig: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/editorconfig.log
+          details-summary: 'editorconfig-checker log'
+
+      - name: Comment tidy result on PR
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'repo-lint:tidy-check'))
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- go-mod-tidy-check-result -->'
+          status: ${{ needs.repo-lint.outputs.tidy-check-comment-status }}
+          title: "${{ needs.repo-lint.outputs.tidy-check-comment-title || '## ⚠️ Module Tidy Check: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/go-mod-tidy.diff
+          details-summary: '📄 go.mod / go.sum diff'

@@ -19,11 +19,11 @@ const (
 // ファイルを消しません（消すと、別のプロセスが開いた同じ名前の新しいファイルのロックと並び立つ）。
 func TryLock(path string) (func(), bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, false, xerrors.Wrap(ErrStore, "ロックの置き場を作れません")
+		return nil, false, unwritable(err, "ロックの置き場を作れません")
 	}
 	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, false, xerrors.Wrap(ErrStore, "ロックのファイルを開けません")
+		return nil, false, unwritable(err, "ロックのファイルを開けません")
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
@@ -36,4 +36,13 @@ func TryLock(path string) (func(), bool, error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}, true, nil
+}
+
+// unwritable は、書く権限が無い誤り（sandbox の拒否と、読み取り専用のファイルシステム）を errUnwritable に、ほかを
+// ErrStore にします。
+func unwritable(err error, msg string) error {
+	if os.IsPermission(err) || xerrors.Is(err, syscall.EROFS) {
+		return xerrors.Wrap(errUnwritable, msg)
+	}
+	return xerrors.Wrap(ErrStore, msg)
 }

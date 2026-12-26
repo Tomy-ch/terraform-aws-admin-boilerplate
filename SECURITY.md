@@ -48,11 +48,11 @@ rewrites the table above to fit its own operation.
 | Tool runner image vulnerabilities | Trivy image (report only) | Weekly and manual |
 | **Dependencies this Pull Request adds** | Dependency Review | CI (looks only at the Pull Request's diff) <!-- github-code-security:line --> |
 | Configuration misconfigurations | Trivy config / Checkov / KICS / Semgrep CE (four tools with different rule sources; ADR-0501 decision 6) | Blocks in CI. Thresholds are owned by each definition under `.makefiles/security/` |
-| Workflow definitions | zizmor (blocks at high) / actionlint / shellcheck | pre-commit hook and CI |
+| Workflow definitions | zizmor (blocks at high) / actionlint / shellcheck | CI |
 | Runner egress | bullfrog (`egress-policy: block`, `enable-sudo: false`) | Every job. The allowlist's single source of truth is `.github/egress.toml` |
 | Versions too new in the supply chain | go-cooldown / tool-cooldown | Pull Requests and weekly |
 | Reference pinning | pin-actions / pin-images | CI (actions pinned to commits, images to digests) |
-| Spelling and `.editorconfig` | typos / editorconfig-checker | pre-commit hook and CI |
+| Spelling and `.editorconfig` | typos / editorconfig-checker | CI |
 | Supply chain hygiene | OpenSSF Scorecard (report only) | Weekly and on push to the default branch |
 | Data flow of the operations tooling and workflows | CodeQL (go and actions; report only; to code scanning) | Weekly and manual <!-- github-code-security:line --> |
 | Agent configuration | Trustabl (report only; to the job summary and an artifact) | Weekly and manual |

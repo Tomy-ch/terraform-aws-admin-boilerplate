@@ -118,7 +118,7 @@ graph LR
 
 ## 手順 7. Markdown の lint で確かめる（`--output=file` のときだけ）
 
-ファイルへ出すなら、確かめた出力先のパスを唯一の `MD_GLOBS` の値として `make ai-md-fix`、続いて `make ai-md-lint` に渡す。結果を全部読み、報告に残る違反を直し、lint が通るまで繰り返す。予期しない副作用を報告する。
+ファイル出力では、確認した出力先だけを `MD_GLOBS` に指定し、最後に `make ai-md-fix` と `make ai-md-lint` を順に1回ずつ走らせる。結果を全部読み、残った違反は手で直し、その修正は「CI で確かめる」と報告する。予期しない副作用も報告する。`tmp/` は手元でも CI でも lint の除外なので、その下へ書いたなら、この段を飛ばし、lint していないと述べる。検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。
 
 `--output=inline` なら、この手順を飛ばす（ファイルを書いていない）。
 
@@ -141,5 +141,5 @@ graph LR
 - [ ] 文書にした規則に沿って依存を検出した（自己参照を除き、壊れた辺を記録した）
 - [ ] 報告が Summary、Inventory Tables、Dependency Graph（Mermaid）、Notes を持つ
 - [ ] 単独の項目が図の中で孤立したノードとして現れる
-- [ ] `--output=file` なら、ファイルを書き、`make ai-md-lint` が綺麗に終わる
+- [ ] `--output=file` なら、ファイルを書いた。そのうえで、それに `make ai-md-lint` を1回走らせて後の直しを「CI で確かめる」と報告したか、`tmp/` の下なら lint していないと報告した
 - [ ] `--output=file` なら、確かめた出力先の外のパスを変えていない

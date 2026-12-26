@@ -58,6 +58,7 @@ type judgeStepNode struct {
 	id      string
 	name    string
 	cond    string
+	uses    string
 	run     string
 	results string
 }
@@ -92,7 +93,8 @@ type resultRow struct {
 //   - 選びの欄は、その step の if: の選びの式と同じ式であり、if: に選びの式を持つ step の行は選びの欄を持つ
 //   - 結果の欄の形が step に合う（[kindMessages]）
 //   - status の step は判定の step より後ろに置く
-//   - 判定の step は job に1つで、if: は [judgeIf] か always()。部分の step を持つ job は判定の step を持つ
+//   - 判定の step は job に1つで、if: は [judgeIf] か always()。部分の step を持つ job は判定の step を持つ。
+//     部分の結果を Pull Request へ書くだけの step は、部分の step に数えない
 //
 // YAML として読めない workflow は所見にする —— 行で読む走査は通っても、判定の step を照らせない。
 func judgeFindings(path, raw string) ([]lintreport.Finding, int) {
@@ -129,7 +131,9 @@ func jobFindings(path, id string, job *yaml.Node) ([]lintreport.Finding, bool) {
 			judges = append(judges, k)
 		}
 	}
-	parted := slices.ContainsFunc(steps, func(st judgeStepNode) bool { return stepSelection.MatchString(st.cond) })
+	parted := slices.ContainsFunc(steps, func(st judgeStepNode) bool {
+		return st.uses != commentAction && stepSelection.MatchString(st.cond)
+	})
 	switch {
 	case len(judges) == 0 && parted:
 		return []lintreport.Finding{{File: path, Line: job.Line, Message: fmt.Sprintf("job `%s` は部分の step を持つのに、判定の step（%s と env の %s）がありません", id, judgeStep, resultsEnv)}}, false
@@ -360,6 +364,7 @@ func judgeSteps(job *yaml.Node) []judgeStepNode {
 		n.id = scalar(st, "id")
 		n.name = scalar(st, "name")
 		n.cond = scalar(st, "if")
+		n.uses = scalar(st, "uses")
 		n.run = scalar(st, "run")
 		env := mapValue(st, "env")
 		n.results = scalar(env, resultsEnv)

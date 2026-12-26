@@ -1,11 +1,9 @@
 name: Scheduled Verify
 
-# 定期実行で、線の検証（line-verify.yaml）と同じ検査をデフォルトブランチの先頭に走らせる（ADR-0401 決定8 の定期実行の行）。
-# 定期実行の check-run が昇格の条件を満たさないよう、line-gate は線の検証にだけ置く。
+# 手動の起動で、線の検証（line-verify.yaml）と同じ検査を選んだ ref に走らせる（.github/workflows/README.md）。
+# 手動の起動の check-run が昇格の条件を満たさないよう、line-gate は線の検証にだけ置く（ADR-0603 決定38）。
 
 on:
-  schedule:
-    - cron: '7 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -113,32 +111,3 @@ jobs:
       pull-requests: write
       security-events: write
   # check-callers:end
-
-
-  # 理由は README.md の「通知の起動条件」。
-  notify-failure:
-    needs:
-      # check-callers:begin needs
-      - call-repo-lint
-      - call-versions-check
-      - call-sample-remove-check
-      - call-sample-remove-scan
-      - call-removed-tree-verify
-      - call-sample-remove-tree
-      - call-secret-scan
-      - call-zizmor
-      - call-go-lint
-      - call-go-test
-      - call-terraform-gates
-      - call-infra-code-gate
-      - call-checkov
-      - call-kics
-      - call-semgrep
-      - call-trivy-config
-      # check-callers:end
-    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    uses: ./.github/workflows/notify.yaml
-    with:
-      failed-job: scheduled-verify
-    secrets:
-      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_MAINTENANCE }}

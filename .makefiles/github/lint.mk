@@ -8,7 +8,7 @@
 ##   zizmor              zizmor.mk が持つ（lint に束ねない理由もそこにある）
 
 .PHONY: actions-lint ## GitHub Actions の定義を検査（actionlint + composite + シェル）
-actions-lint: actionlint actions-shellcheck shell-lint shell-brace-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint runner-token-lint check-paths-lint
+actions-lint: actionlint actions-shellcheck shell-lint shell-brace-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint runner-token-lint check-paths-lint push-hook-lint
 
 .PHONY: actionlint ## workflow の構文と run: のシェルを検査
 actionlint:
@@ -30,15 +30,15 @@ shell-brace-lint:
 required-check-lint:
 	@$(call RUN_SCRIPT,workflow/required-check-lint,)
 
-.PHONY: check-callers-apply ## 検査の宣言（checks.json）から、検査を呼ぶ workflow（定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く
+.PHONY: check-callers-apply ## 検査の宣言（checks.json）から、検査を呼ぶ workflow（手動の検証ほか）の呼び出しの job を印の間へ書く
 check-callers-apply:
 	@$(call RUN_SCRIPT,repo/check-callers,apply)
 
-.PHONY: check-triggers-apply ## 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件と concurrency を印の間へ書く
+.PHONY: check-triggers-apply ## 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件・題・concurrency を印の間へ書く
 check-triggers-apply:
 	@$(call RUN_SCRIPT,repo/check-triggers,apply)
 
-.PHONY: check-triggers-check ## 各検査の workflow の起動条件と concurrency が、宣言から生成したものと一致することを検査
+.PHONY: check-triggers-check ## 各検査の workflow の起動条件・題・concurrency が、宣言から生成したものと一致することを検査
 check-triggers-check:
 	@$(call RUN_SCRIPT,repo/check-triggers,check)
 
@@ -89,6 +89,10 @@ actions-mise-pin-lint:
 .PHONY: runner-token-lint ## GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12）
 runner-token-lint:
 	@$(call RUN_SCRIPT,workflow/runner-token-lint,)
+
+.PHONY: push-hook-lint ## 手元の pre-push が、push の後では遅い検査を push の差分によらず毎回起動する形であることを検査（ADR-0501 決定26）
+push-hook-lint:
+	@$(call RUN_SCRIPT,workflow/push-hook-lint,)
 
 .PHONY: check-paths-lint ## 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持ち、導く検査の paths が導いたものと一致することを検査（ADR-0603 決定17）
 check-paths-lint:

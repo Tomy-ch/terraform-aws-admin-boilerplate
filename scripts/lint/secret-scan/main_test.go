@@ -22,6 +22,12 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, run([]string{"gitleaks"}, &bytes.Buffer{}, &bytes.Buffer{}, runner{}), errUsage)
 	})
 
+	t.Run("push-refs へ stdin を渡す", func(t *testing.T) {
+		t.Parallel()
+		f, _, _, other := pushFixture(t)
+		require.ErrorIs(t, run([]string{"push-refs"}, &bytes.Buffer{}, &bytes.Buffer{}, pushRunner(f, pushLine("refs/heads/other", other))), errUnscanned)
+	})
+
 	for _, sub := range []string{"gitleaks-range", "gitleaks-line", "gitleaks-history", "trufflehog-range", "trufflehog-line", "trufflehog-history", "trufflehog-worktree", "trivy"} {
 		t.Run(sub+" の flag の解釈へ渡し、誤りを stdout へ書かない", func(t *testing.T) {
 			t.Parallel()

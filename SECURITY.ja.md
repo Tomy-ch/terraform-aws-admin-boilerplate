@@ -50,11 +50,11 @@
 | ツールランナーのイメージの脆弱性 | Trivy image（報告のみ） | 週次と手動 |
 | **この Pull Request が増やした依存** | Dependency Review | CI（Pull Request の差分だけを見る） <!-- github-code-security:line --> |
 | 構成の誤設定 | Trivy config / Checkov / KICS / Semgrep CE（規則の出どころが異なる4つ。ADR-0501 決定6） | CI でブロック。閾値は `.makefiles/security/` の各定義が持つ |
-| ワークフロー定義 | zizmor（high でブロック）/ actionlint / shellcheck | pre-commit hook と CI |
+| ワークフロー定義 | zizmor（high でブロック）/ actionlint / shellcheck | CI |
 | ランナーの外向き通信 | bullfrog（`egress-policy: block`、`enable-sudo: false`） | 全 job。許可リストの SSOT は `.github/egress.toml` |
 | 供給網の新しすぎる版 | go-cooldown / tool-cooldown | Pull Request と週次 |
 | 参照の固定 | pin-actions / pin-images | CI（action は commit、イメージは digest へ固定） |
-| 綴りと `.editorconfig` | typos / editorconfig-checker | pre-commit hook と CI |
+| 綴りと `.editorconfig` | typos / editorconfig-checker | CI |
 | 供給網の衛生 | OpenSSF Scorecard（報告のみ） | 週次と既定ブランチへの push |
 | 運用機構と workflow のデータの流れ | CodeQL（go・actions。報告のみ。code scanning へ） | 週次と手動 <!-- github-code-security:line --> |
 | エージェントの設定 | Trustabl（報告のみ。job の要約と artifact へ） | 週次と手動 |

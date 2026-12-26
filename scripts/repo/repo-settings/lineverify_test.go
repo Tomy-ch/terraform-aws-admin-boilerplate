@@ -118,7 +118,7 @@ func Test_verifyLine(t *testing.T) {
 		"起動のイベントが push でない":        {lineRun{event: "pull_request"}, `event "pull_request"`},
 		"ブランチが線でない":                {lineRun{branch: "feature/x"}, `branch "feature/x"`},
 		"head が問いの commit でない":     {lineRun{sha: strings.Repeat("2", 40)}, "head"},
-		"workflow のファイルが違う":        {lineRun{path: workflowsDir + "/pr-gate.yaml"}, `path ".github/workflows/pr-gate.yaml"`},
+		"workflow のファイルが違う":        {lineRun{path: workflowsDir + "/ci-gate.yaml"}, `path ".github/workflows/ci-gate.yaml"`},
 		"一覧の attempt が最新でない":       {lineRun{listedAttempt: 1, attempt: 2}, "一覧の 1 から 2 へ変わりました"},
 		"結論が失敗":                    {lineRun{conclusion: "failure"}, `conclusion "failure"`},
 		"取り消された":                   {lineRun{conclusion: "cancelled"}, `conclusion "cancelled"`},
@@ -156,7 +156,7 @@ func Test_verifyLine(t *testing.T) {
 			routes[lineRunsTarget(testLine, testHead)] = ok(strings.Replace(routes[lineRunsTarget(testLine, testHead)].body, `"total_count":1`, `"total_count":2`, 1))
 		},
 		"一覧の行の workflow のファイルが違う": func(routes map[string]fakeResponse) {
-			routes[lineRunsTarget(testLine, testHead)] = ok(strings.Replace(routes[lineRunsTarget(testLine, testHead)].body, lineVerifyWorkflow, "pr-gate.yaml", 1))
+			routes[lineRunsTarget(testLine, testHead)] = ok(strings.Replace(routes[lineRunsTarget(testLine, testHead)].body, lineVerifyWorkflow, "ci-gate.yaml", 1))
 		},
 		"一覧が失敗を返す": func(routes map[string]fakeResponse) {
 			routes[lineRunsTarget(testLine, testHead)] = fakeResponse{status: http.StatusInternalServerError, body: "{}"}

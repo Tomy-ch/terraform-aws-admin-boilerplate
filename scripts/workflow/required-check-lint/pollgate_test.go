@@ -15,15 +15,16 @@ const pollGateSrc = "on:\n" +
 	"  pull_request:\n" +
 	"    types: [opened, synchronize, reopened, edited]\n" +
 	"concurrency:\n" +
-	"  group: pr-gate-${{ github.ref }}\n" +
+	"  group: ci-gate-${{ github.ref }}\n" +
 	"  cancel-in-progress: true\n" +
 	"jobs:\n" +
-	"  gate:\n" +
+	"  ci-gate:\n" +
 	"    runs-on: x\n" +
 	"    timeout-minutes: 70\n" +
 	"    permissions:\n" +
 	"      actions: read\n" +
 	"      contents: read\n" +
+	"      pull-requests: read\n" +
 	"    steps:\n" +
 	"      - name: Checkout\n" +
 	"        uses: actions/checkout@x\n" +
@@ -77,7 +78,7 @@ const lineVerifySrc = "on:\n" +
 
 func pollMessages(t *testing.T, src string) string {
 	t.Helper()
-	return messages(pollWorkflowFindings(parsed(t, "wf/pr-gate.yaml", src), gatePoll, gomodules.Download{}))
+	return messages(pollWorkflowFindings(parsed(t, "wf/ci-gate.yaml", src), gatePoll, gomodules.Download{}))
 }
 
 // replaced は、pollGateSrc の from を to に1度だけ替えます。from が無ければ落とす。
@@ -93,7 +94,7 @@ func Test_pollGateFindings(t *testing.T) {
 	in := gateInput{checksPath: "checks.json", workflowsDir: "wf"}
 	find := func(t *testing.T, src string) []lintreport.Finding {
 		t.Helper()
-		return pollGateFindings(in, map[string]wfDoc{prGateFile: parsed(t, "wf/pr-gate.yaml", src)}, nil)
+		return pollGateFindings(in, map[string]wfDoc{ciGateFile: parsed(t, "wf/ci-gate.yaml", src)}, nil)
 	}
 
 	t.Run("決めた形なら違反は無い", func(t *testing.T) {
@@ -105,13 +106,13 @@ func Test_pollGateFindings(t *testing.T) {
 		t.Parallel()
 		got := pollGateFindings(in, map[string]wfDoc{}, nil)
 		require.Len(t, got, 1)
-		assert.Equal(t, "wf/pr-gate.yaml", got[0].File)
-		assert.Contains(t, got[0].Message, "pr-gate.yaml がありません")
+		assert.Equal(t, "wf/ci-gate.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "ci-gate.yaml がありません")
 	})
 
 	t.Run("解釈できなかった workflow は、無いとは報告しない", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, pollGateFindings(in, map[string]wfDoc{}, map[string]bool{prGateFile: true}))
+		assert.Empty(t, pollGateFindings(in, map[string]wfDoc{}, map[string]bool{ciGateFile: true}))
 	})
 
 	t.Run("types が edited を欠けば違反", func(t *testing.T) {
@@ -169,6 +170,7 @@ func Test_linePollFindings(t *testing.T) {
 		"ほかのイベントでも起動する":            {"  push:\n", "  push:\n  workflow_dispatch:\n", "workflow_dispatch で起動できません。この workflow は push だけで起動します"},
 		"検査を呼ぶ job を持つ":            {"jobs:\n", "jobs:\n  call-a:\n    uses: ./.github/workflows/a.yaml\n", "job `call-a` を置けません。この workflow は判定の job `line-gate` だけを持ちます"},
 		"group が線を分けない":            {"line-verify-${{ github.ref }}", "line-verify", "concurrency は `group: line-verify-${{ github.ref }}` と `cancel-in-progress: true` だけにします"},
+		"Pull Request の一覧まで読める":    {"      contents: read\n", "      contents: read\n      pull-requests: read\n", "job `line-gate` の permissions は `actions: read`、`contents: read` だけにします"},
 		"actions を読めない":            {"      actions: read\n", "", "job `line-gate` の permissions は `actions: read`、`contents: read` だけにします"},
 		"問い合わせの時間切れより先に打ち切られる":     {"timeout-minutes: 70", "timeout-minutes: 60", "job `line-gate` の timeout-minutes は 60 より大きい整数にします"},
 		"ほかの commit を checkout する": {"          persist-credentials: false\n", "          persist-credentials: false\n          ref: main\n", "job `line-gate` の 1 番目の step は with が `persist-credentials: false` だけの actions/checkout にします"},
@@ -190,14 +192,14 @@ func Test_pollWorkflowFindings(t *testing.T) {
 
 	t.Run("決めた形なら違反は無い", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, pollWorkflowFindings(parsed(t, "wf/pr-gate.yaml", pollGateSrc), gatePoll, gomodules.Download{}))
+		assert.Empty(t, pollWorkflowFindings(parsed(t, "wf/ci-gate.yaml", pollGateSrc), gatePoll, gomodules.Download{}))
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
 		"最上位の env":      {"jobs:\n", "env:\n  A: b\njobs:\n", "最上位に env: を置けません"},
 		"最上位の defaults": {"jobs:\n", "defaults:\n  run:\n    shell: sh\njobs:\n", "最上位に defaults: を置けません"},
 		"ほかの job":       {"jobs:\n", "jobs:\n  other:\n    runs-on: x\n", "job `other` を置けません"},
-		"判定の job が無い":   {"  gate:\n", "  judge:\n", "job `gate` は 1 件必要です（実際: 0）"},
+		"判定の job が無い":   {"  ci-gate:\n", "  judge:\n", "job `ci-gate` は 1 件必要です（実際: 0）"},
 	} {
 		t.Run(name+"は違反", func(t *testing.T) {
 			t.Parallel()
@@ -208,12 +210,12 @@ func Test_pollWorkflowFindings(t *testing.T) {
 
 func Test_pollConcurrencyFindings(t *testing.T) {
 	t.Parallel()
-	const want = "concurrency は `group: pr-gate-${{ github.ref }}` と `cancel-in-progress: true` だけにします"
+	const want = "concurrency は `group: ci-gate-${{ github.ref }}` と `cancel-in-progress: true` だけにします"
 
 	for name, c := range map[string]struct{ from, to string }{
-		"group が Pull Request を分けない": {"pr-gate-${{ github.ref }}", "pr-gate"},
+		"group が Pull Request を分けない": {"ci-gate-${{ github.ref }}", "ci-gate"},
 		"取り消さない":                     {"cancel-in-progress: true", "cancel-in-progress: false"},
-		"concurrency が無い":            {"concurrency:\n  group: pr-gate-${{ github.ref }}\n  cancel-in-progress: true\n", ""},
+		"concurrency が無い":            {"concurrency:\n  group: ci-gate-${{ github.ref }}\n  cancel-in-progress: true\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -230,14 +232,16 @@ func Test_pollJobKeyFindings(t *testing.T) {
 		"if を持てない":              {"    runs-on: x\n", "    runs-on: x\n    if: always()\n", "に if: を置けません"},
 		"job の env を持てない":       {"    runs-on: x\n", "    runs-on: x\n    env:\n      A: b\n", "に env: を置けません"},
 		"失敗を無視できない":             {"    runs-on: x\n", "    runs-on: x\n    continue-on-error: true\n", "に continue-on-error: を置けません"},
-		"権限を足せない":               {"      contents: read\n", "      contents: write\n", "の permissions は `actions: read`、`contents: read` だけにします"},
-		"権限を書かない":               {"    permissions:\n      actions: read\n      contents: read\n", "", "の permissions は"},
+		"権限を足せない":               {"      contents: read\n", "      contents: write\n", "の permissions は `actions: read`、`contents: read`、`pull-requests: read` だけにします"},
+		"Pull Request の一覧を読めない": {"      pull-requests: read\n", "", "の permissions は `actions: read`、`contents: read`、`pull-requests: read` だけにします"},
+		"Pull Request へ書ける":     {"      pull-requests: read\n", "      pull-requests: write\n", "の permissions は"},
+		"権限を書かない":               {"    permissions:\n      actions: read\n      contents: read\n      pull-requests: read\n", "", "の permissions は"},
 		"問い合わせの時間切れと同じ時間は短い":    {"timeout-minutes: 70", "timeout-minutes: 60", "の timeout-minutes は 60 より大きい整数にします"},
 		"timeout-minutes を書かない": {"    timeout-minutes: 70\n", "", "の timeout-minutes は 60 より大きい整数にします"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `gate` "+c.want)
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `ci-gate` "+c.want)
 		})
 	}
 
@@ -252,7 +256,7 @@ func Test_pollStepsFindings(t *testing.T) {
 
 	t.Run("履歴を取らない gate の checkout は違反", func(t *testing.T) {
 		t.Parallel()
-		assert.Contains(t, pollMessages(t, replaced(t, "          fetch-depth: 0\n", "")), "job `gate` の 1 番目の step は with が `fetch-depth: 0`、`persist-credentials: false` だけの")
+		assert.Contains(t, pollMessages(t, replaced(t, "          fetch-depth: 0\n", "")), "job `ci-gate` の 1 番目の step は with が `fetch-depth: 0`、`persist-credentials: false` だけの")
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
@@ -264,7 +268,7 @@ func Test_pollStepsFindings(t *testing.T) {
 	} {
 		t.Run(name+"は違反", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `gate` "+c.want)
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `ci-gate` "+c.want)
 		})
 	}
 
@@ -280,7 +284,7 @@ func Test_pollStepsFindings(t *testing.T) {
 	} {
 		t.Run(name+"は違反", func(t *testing.T) {
 			t.Parallel()
-			d := parsed(t, "wf/pr-gate.yaml", pollGateSrc)
+			d := parsed(t, "wf/ci-gate.yaml", pollGateSrc)
 			_, steps := d.jobs[0].get("steps")
 			steps.Content[c.at] = yamlNode(t, c.step)
 			got := pollWorkflowFindings(d, gatePoll, gomodules.Download{})
@@ -293,7 +297,7 @@ func Test_pollStepsFindings(t *testing.T) {
 		t.Parallel()
 		before, _, ok := strings.Cut(pollGateSrc, "    steps:\n")
 		require.True(t, ok)
-		assert.Contains(t, pollMessages(t, before+"    steps: x\n"), "job `gate` に steps の一覧がありません")
+		assert.Contains(t, pollMessages(t, before+"    steps: x\n"), "job `ci-gate` に steps の一覧がありません")
 	})
 }
 
