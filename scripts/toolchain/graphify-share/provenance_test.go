@@ -223,7 +223,7 @@ func Test_provenance_matchRun(t *testing.T) {
 	}
 }
 
-func Test_provenance_matchRun_制御文字(t *testing.T) {
+func Test_provenance_matchRun_controlCharacters(t *testing.T) {
 	t.Parallel()
 
 	t.Run("食い違う値の制御文字を、そのまま出さない", func(t *testing.T) {

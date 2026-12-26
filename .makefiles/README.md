@@ -350,14 +350,14 @@ Markdown style, ADR structure, existence of skill references, and this document'
 
 ### `python/`
 
-Lockfile generation and verification for PyPI-side tools, and the knowledge graph ([0503](../docs/adr/0503-tool-execution-form.md) decisions 14-18). `graphify`, `graphify-query`, `graphify-fetch`, and `graphify-publish` are not placed on the required-check path.
+Lockfile generation and verification for PyPI-side tools, and the knowledge graph ([0503](../docs/adr/0503-tool-execution-form.md) decisions 14-18). `graphify-update`, `graphify-query`, `graphify-fetch`, `graphify-source-branch`, and `graphify-publish` are not placed on the required-check path.
 
 The knowledge graph of the public branches (the deployment branch of `branches.json`'s release_base, and each line) is published by `graphify.yaml` on every push
 as an artifact (retained for 90 days). Running `make graphify-fetch` in a working worktree uses `GRAPHIFY_BRANCH` if set;
 otherwise it searches for a public branch in the order working branch → the base chain of open Pull Requests in the same repository → the `origin` upstream at the stage with no PR,
 and fetches the shared graph of the newest successful run that still holds an artifact into `tmp/graphify/shared/<artifact ID>/`, printing the runs it skipped. On a detached HEAD, multiple PRs, a cycle, or
-failure to reach a public branch, it does not guess and asks for `GRAPHIFY_BRANCH=<public-branch>`. Check the branch on the output's "取得元" (source) line against the working
-base (the Pull Request's base), and the "生成元の commit" (generated-from commit) against the commit you are examining, then ask with the
+failure to reach a public branch, it does not guess and asks for `GRAPHIFY_BRANCH=<public-branch>`. `make graphify-source-branch` prints only the branch chosen this way. Check the branch on the output's "取得元" (source) line against the working
+base (the Pull Request's base), and read on the "鮮度" (freshness) line how the "生成元の commit" (generated-from commit) relates to your `HEAD` (`一致` same, `古い` behind, `先行` ahead, `分岐` diverged, `不明` unknown), then ask with the
 `make graphify-query GRAPH=<fetched graph.json> Q='問い'` that the output shows. Fetching uses the user's `gh` authentication. A fine-grained
 token needs Actions read permission.
 
@@ -365,10 +365,11 @@ token needs Actions read permission.
 
 | Target | Description |
 | --- | --- |
-| `graphify` | Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
-| `graphify-fetch` | 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify） |
+| `graphify-fetch` | 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチ・生成元の commit・手元の HEAD との関係（一致・古い・先行・分岐・不明）を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify） |
 | `graphify-publish` | 知識グラフと生成元の情報（provenance.json）を tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす） |
-| `graphify-query` | 知識グラフへ問う（Q='問い'。既定は make graphify の出力、GRAPH=&lt;graph.json&gt; で make graphify-fetch の取得分。LLM を呼ばない） |
+| `graphify-query` | 知識グラフへ問う（Q='問い'。既定は make graphify-update の出力、GRAPH=&lt;graph.json&gt; で make graphify-fetch の取得分。LLM を呼ばない） |
+| `graphify-source-branch` | make graphify-fetch が取得元にする公開ブランチの名前だけを出す（GRAPHIFY_BRANCH で明示） |
+| `graphify-update` | 手元の木から Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
 | `py-lock` | python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる） |
 | `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用） |
 | `python-tools-image-check` | python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す |
