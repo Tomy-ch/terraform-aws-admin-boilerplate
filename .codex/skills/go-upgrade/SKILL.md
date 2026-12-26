@@ -22,8 +22,8 @@ implementation language of the operations tooling, not the language of the deliv
 
 ## Prerequisites
 
-- Do not work on a protected branch. The protected set is held by `conditions.ref_name.include` in
-  `.github/settings/rulesets/common.json` (generated from `.github/settings/branches.json`).
+- Do not work on a protected branch. The protected set is held by `conditions.ref_name.include` of
+  each ruleset under `.github/settings/rulesets/` (generated from `.github/settings/branches.json`).
 - Cut the working branch from the latest release line. `make base-branch` resolves it from the actual state of `origin`
   — `gh repo view --json defaultBranchRef` returns a stale answer.
 

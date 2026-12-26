@@ -55,7 +55,7 @@ GitHub Release の本文にもする（`scripts/release/release/main.go` の `no
 
 - `<FROM_TAG>` が `origin` に在り、`HEAD` から辿れる。
 - 作業ツリーは汚れていてよいが、リリースノートに載るのは commit 済みの変更（`<FROM_TAG>` から `HEAD` までのもの）だけである。`git status --porcelain` が空でなければ、書く前に一度だけユーザーへ伝える。
-- 生成したファイルを commit するとき、保護ブランチの上で直接作業しない（AGENTS.md の Git 規約を見る）。保護の集合は `.github/settings/rulesets/common.json` の `conditions.ref_name.include` で、`.github/settings/branches.json` から生成される。git の状態を*読む*ためには現在のブランチをそのまま使うが、保護ブランチの上に居るなら、適切な feature ブランチで commit するようユーザーへ伝える。
+- 生成したファイルを commit するとき、保護ブランチの上で直接作業しない（AGENTS.md の Git 規約を見る）。保護の集合は `.github/settings/rulesets/` の各 ruleset の `conditions.ref_name.include` で、`.github/settings/branches.json` から生成される。git の状態を*読む*ためには現在のブランチをそのまま使うが、保護ブランチの上に居るなら、適切な feature ブランチで commit するようユーザーへ伝える。
 
 ## 変更してよい範囲
 

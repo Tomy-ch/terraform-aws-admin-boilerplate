@@ -129,11 +129,11 @@ func Test_runSync(t *testing.T) {
 	t.Run("前提が揃えば syncSettings へ委ね、差分を GitHub へ送る", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "common", "rules": []}`)
+		routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "release", "rules": []}`)
 		routes["PUT /repos/o/r/rulesets/7"] = ok(`{}`)
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.NoError(t, runSync(context.Background(), writeRepo(t, syncedCommon), c, runFlags{repo: repo, only: onlyRuleset}, &out))
+		require.NoError(t, runSync(context.Background(), writeRepo(t, releaseFixture), c, runFlags{repo: repo, only: onlyRuleset}, &out))
 		writes := f.writes()
 		require.Len(t, writes, 1)
 		assert.Equal(t, "PUT /repos/o/r/rulesets/7", writes[0].method+" "+writes[0].target)
@@ -147,7 +147,7 @@ func Test_runSync(t *testing.T) {
 		t.Run("ruleset と environment の両方に差分があっても、-only "+only+" の側だけを書く", func(t *testing.T) {
 			t.Parallel()
 			routes := liveRoutes(t)
-			routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "common", "rules": []}`)
+			routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "release", "rules": []}`)
 			routes["PUT /repos/o/r/rulesets/7"] = ok(`{}`)
 			routes[envListPath(1)] = ok(`{"total_count": 10, "environments": [
 			{"name": "x-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
@@ -155,7 +155,7 @@ func Test_runSync(t *testing.T) {
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": true, "deployment_branch_policy": null}]}`)
 			routes["PUT /repos/o/r/environments/copilot"] = ok(`{}`)
 			f, c := newFakeGitHub(t, routes)
-			require.NoError(t, runSync(context.Background(), writeRepo(t, syncedCommon), c, runFlags{repo: repo, only: only}, &bytes.Buffer{}))
+			require.NoError(t, runSync(context.Background(), writeRepo(t, releaseFixture), c, runFlags{repo: repo, only: only}, &bytes.Buffer{}))
 			writes := f.writes()
 			require.Len(t, writes, 1)
 			assert.Equal(t, want, writes[0].method+" "+writes[0].target)

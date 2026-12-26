@@ -45,12 +45,12 @@ git rev-parse --verify REBASE_HEAD 2>/dev/null       # detect ongoing rebase
 ```
 
 **Do not copy the protected-branch patterns** (ADR-0603 decisions 1-3, `AGENTS.md` *Git conventions*). The single declaration is
-`.github/settings/branches.json`. The include of the common ruleset (`.github/settings/rulesets/common.json`) is
-generated from it, and `make repo-settings-check` verifies that it matches the full set of protected targets. Read the generated side, so you do not reassemble the globs:
+`.github/settings/branches.json`. The include of each ruleset under `.github/settings/rulesets/` is
+generated from it, and `make repo-settings-check` verifies that together they match the full set of protected targets. Read the generated side, so you do not reassemble the globs:
 
 ```sh
 git rev-parse --abbrev-ref HEAD
-jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/common.json
+jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/*.json
 ```
 
 The current branch is a protected branch when it matches any entry in that list (strip `refs/heads/` and read `**/*`
@@ -253,7 +253,7 @@ If `git add` or `git commit` fails for any group for another reason (file-path t
 
 ## Constraints (Summary)
 
-- ❌ Direct commits to a protected branch (the list held by the include of `.github/settings/rulesets/common.json`)
+- ❌ Direct commits to a protected branch (the list held by the include of each ruleset under `.github/settings/rulesets/`)
 - ❌ Auto-running `git push` / `git push --force` / `git reset --hard` / `git checkout --` / `git clean -f`
 - ❌ `--no-gpg-sign` / `--amend`
 - ❌ `git add -A` / `git add .` / `git commit -a` (always name files explicitly)

@@ -34,12 +34,12 @@ gh auth status
 - `gh auth status` が失敗する → `gh auth login` を走らせるよう伝える。
 
 **保護対象のパターンを写さない**（ADR-0603 決定1-3、`AGENTS.md` *Git 規約*）。単一の宣言は
-`.github/settings/branches.json` で、共通の ruleset（`.github/settings/rulesets/common.json`）の include は
-そこから生成され、保護対象の全集合と一致することを `make repo-settings-check` が見る。glob を組み直さずに済む生成側を読む:
+`.github/settings/branches.json` で、`.github/settings/rulesets/` の各 ruleset の include は
+そこから生成され、合わせると保護対象の全集合と一致することを `make repo-settings-check` が見る。glob を組み直さずに済む生成側を読む:
 
 ```sh
 git rev-parse --abbrev-ref HEAD
-jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/common.json
+jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/*.json
 ```
 
 現在のブランチが、その一覧のいずれか（`refs/heads/` を外し、`**/*` を glob として読む）に
@@ -436,7 +436,7 @@ fi
 
 ## 制約
 
-- ❌ 保護ブランチ（`.github/settings/rulesets/common.json` の include が持つ一覧）への push
+- ❌ 保護ブランチ（`.github/settings/rulesets/` の各 ruleset の include が持つ一覧）への push
 - ❌ `git push --force` / `--force-with-lease`（ユーザーの明示の指示があるときだけ）
 - ❌ 既存の PR の title や body の自動更新（ユーザーの明示の依頼、または手順 5 で別に承認されたキーワードの修正のときだけ）
 - ❌ 作業ツリーに未コミットの変更があるときの push

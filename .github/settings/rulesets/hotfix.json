@@ -1,5 +1,5 @@
 {
-  "name": "common",
+  "name": "hotfix",
   "target": "branch",
   "source_type": "Repository",
   "enforcement": "active",
@@ -7,13 +7,6 @@
     "ref_name": {
       "exclude": [],
       "include": [
-        "refs/heads/admin",
-        "refs/heads/security",
-        "refs/heads/log-archive",
-        "refs/heads/production",
-        "refs/heads/staging",
-        "refs/heads/develop",
-        "refs/heads/release/**/*",
         "refs/heads/hotfix/**/*"
       ]
     }
@@ -44,6 +37,19 @@
       "type": "code_quality",
       "parameters": {
         "severity": "errors"
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": true,
+        "required_status_checks": [
+          {
+            "context": "ci-gate",
+            "integration_id": 15368
+          }
+        ]
       }
     }
   ],

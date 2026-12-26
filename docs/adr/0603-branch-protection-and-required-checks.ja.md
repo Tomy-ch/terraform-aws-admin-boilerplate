@@ -66,8 +66,8 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
    それが変更を受け取る線を、**単一の宣言が持つ**。
 2. この宣言を読む側は次とする。いずれもパターンを自分で持たない。
 
-   - 保護設定の宣言（決定4 の適用対象。役割ごとの ruleset の対象と、env を持つデプロイブランチの ruleset の
-     required の一覧を含む）
+   - 保護設定の宣言（決定4 の適用対象。各 ruleset の対象と、required の context の
+     一覧を含む）
    - 変更の経路を解決するツール
    - CIの起動条件のうち、生成できるもの
    - 作業する主体への規範を述べる文書
@@ -268,15 +268,15 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     報告した workflow を区別しないので、同じリポジトリの Pull Request が、自身の job で同じ名前の context を
     報告することは防がない。
 
-### 役割ごとの ruleset と線の検証
+### 保護対象の種類ごとの ruleset と線の検証
 
-35. 保護対象に、役割ごとの ruleset を重ねる。
+35. ruleset は保護対象の種類ごとに1つ宣言し、宣言の上で重ねない。種類は、線の接頭辞1つずつと、デプロイブランチ1つずつとする。
 
-    - 共通の ruleset は、すべての保護対象に決定21–26 の規則を課す。
-    - 線の ruleset は、各線に gate を required とする。ブランチの作成には gate を求めない（`do_not_enforce_on_create`）。リリースと hotfix の手順（scripts/release/release）は線を宣言の基点の先頭から切り、その commit は gate を持たないためである。作成の後の更新は、gate を経る。作成時の gate は、決定34 のとおり同じ名前の context の報告で満たせるので、作成の主体や作成元を限る守りにならない。デプロイブランチへの経路は決定31 が守る。
-    - デプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、線の検証を直接 required とする。prd の宛先の受付（決定43・44）と、各宛先の egress の許可の受付（決定46・48）は `deploy-source-check-<宛先>` の中で行い、context を増やさない。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。
+    - どの ruleset も、その対象に要る規則 —— 決定21–26 の規則と required status check —— をすべて自分で持つ。ほかの ruleset が持つことを、省く理由にしない。本 ADR と、宣言した変更の経路が依らない規則と値は、種類ごとに変えてよい。
+    - 線の接頭辞ごとの ruleset は、gate を required とする。ブランチの作成には gate を求めない（`do_not_enforce_on_create`）。リリースと hotfix の手順（scripts/release/release）は線を宣言の基点の先頭から切り、その commit は gate を持たないためである。作成の後の更新は、gate を経る。作成時の gate は、決定34 のとおり同じ名前の context の報告で満たせるので、作成の主体や作成元を限る守りにならない。デプロイブランチへの経路は決定31 が守る。
+    - デプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、線の検証を直接 required とする。prd の宛先の受付（決定43・44）と、各宛先の egress の許可の受付（決定46・48）は `deploy-source-check-<宛先>` の中で行い、context を増やさない。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。これらはブランチの作成にも課す。宛先の先頭への追従（strict）は求めない（案I）。
 
-    どの ruleset の対象も、決定1 の宣言から生成する。
+    どの ruleset の対象も、決定1 の宣言から生成する。required の context の一覧は、その宣言、検査の宣言（決定17）、gate・出所の検査・線の検証の名前から生成する。保護対象に ruleset が無いとき、2つの ruleset が同じ対象を持つとき、必ず持つ規則がどれか1つの ruleset に無いとき、宣言の検査が落とす。ruleset を分けるか置き換えるときは、その間だけ実態で新旧が重なる。新しいものが宣言どおりに在ることを確かめてから、古いものを消す。消す手段は、それを確かめられなければ断る。
 36. デプロイブランチはどれも env を持つ。決定31 の検査は env を持つデプロイブランチの ruleset が required と
     する check で行うので、env を持たないデプロイブランチには、それを課す場所が無い。宣言（決定1）の検査が、
     env を持たないデプロイブランチを落とす。
@@ -470,15 +470,19 @@ merge queue の event で報告し直す必要があり、線の検証（決定3
 push から取り直しの run が作られるまで以前の成功が数えられ、workflow が起動しなければ残る。CI に再実行か status の
 書き込みの権限を要る。
 
+### 案L: 共通の ruleset と線の ruleset を対象に重ねる
+
+共通の規則は1箇所に書けばよく、ruleset の数も少ない。しかし、ある種類のブランチだけ規則を緩めるには、先にその規則を共通の ruleset から外すことになる。1つのブランチに何が課されるかも、複数の ruleset を合わせて読まないと分からない。
+
 ### 評価
 
-| 評価軸 | 案A: 各所へ直接 | 案B: 管理画面 | 案C: 形式まで規定 | 案D: CI が App で適用 | 案E: workflow_run の gate | 案F: gate が reusable workflow を呼ぶ | 案G: ruleset を分けるだけ | 案H: 線の検証なし | 採用案 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | 低（保護の穴が生じる） | 低（履歴もレビューも無い） | 中 | 低（保護を外せる鍵を CI に置く） | 中 | 高 | 高 | 低 | 高 |
-| Testability | 低（ずれを検出できない） | 低（検査対象が無い） | 中（体裁だけ検査できる） | 高 | 低（未報告と遅れを区別できない） | 高 | 高 | 高 | 高 |
-| Contract Clarity | 中 | 低 | 低（検査の通過と目的が乖離） | 高 | 中 | 高 | 中 | 中 | 高 |
-| Scope Control | 高 | 高 | 低（規則が増え続ける） | 中（App と鍵の管理が増える） | 中 | 低（呼び出しとその照合が検査とともに増え続ける） | 高 | 高 | 高 |
-| Cognitive Load | 低 | 低 | 高（体裁への配慮が増える） | 中 | 中 | 高（1つの run に55の job） | 低 | 低 | 低 |
+| 評価軸 | 案A: 各所へ直接 | 案B: 管理画面 | 案C: 形式まで規定 | 案D: CI が App で適用 | 案E: workflow_run の gate | 案F: gate が reusable workflow を呼ぶ | 案G: ruleset を分けるだけ | 案H: 線の検証なし | 案L: 重ねた ruleset | 採用案 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Security | 低（保護の穴が生じる） | 低（履歴もレビューも無い） | 中 | 低（保護を外せる鍵を CI に置く） | 中 | 高 | 高 | 低 | 高 | 高 |
+| Testability | 低（ずれを検出できない） | 低（検査対象が無い） | 中（体裁だけ検査できる） | 高 | 低（未報告と遅れを区別できない） | 高 | 高 | 高 | 高 | 高 |
+| Contract Clarity | 中 | 低 | 低（検査の通過と目的が乖離） | 高 | 中 | 高 | 中 | 中 | 中（複数の ruleset を合わせて読む） | 高 |
+| Scope Control | 高 | 高 | 低（規則が増え続ける） | 中（App と鍵の管理が増える） | 中 | 低（呼び出しとその照合が検査とともに増え続ける） | 高 | 高 | 中（共通の規則の変更がすべての保護対象に及ぶ） | 高 |
+| Cognitive Load | 低 | 低 | 高（体裁への配慮が増える） | 中 | 中 | 高（1つの run に55の job） | 低 | 低 | 中 | 低 |
 
 ## 意図的に捨てるもの
 
@@ -492,6 +496,7 @@ push から取り直しの run が作られるまで以前の成功が数えら�
 - 昇格の Pull Request で、全検査を走らせ直すこと（線の検証に置き換える）
 - gate が待つ間、runner を占めないこと
 - 検査の run を再実行したとき、gate を再実行しなくても gate の判定が変わること
+- すべての保護対象に共通の規則を、1箇所に書くこと（決定35。抜けは宣言の検査が落とす）
 
 ## 保証範囲
 
@@ -554,9 +559,12 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   外してよい印の有無、2分の境界、合格の直前の head と base の変化（base を変えて戻した場合を含む）、base の変更が履歴に出るまでの待ちと5分の境界、同じ workflow の複数の run と試行（最も新しい run の最新の試行を使う）、rate limit の待ちを確かめる。
   runs の API と時計は差し替える
 - Static Analysis（make check-triggers-check）: 各検査の workflow の起動条件と run の題が、宣言から生成したものと一致すること
-- Static Analysis（make repo-settings-check）: 各 ruleset の対象が宣言から生成されていること。共通の ruleset の
-  対象が、保護対象の全集合であること。env を持つデプロイブランチごとに ruleset がちょうど1つあり、その required が
-  生成した一覧であること
+- Static Analysis（make repo-settings-check）: 各 ruleset の対象が宣言から生成されていること。線の接頭辞ごとと、
+  デプロイブランチごとに ruleset がちょうど1つあり、すべての ruleset の対象を合わせると保護対象の全集合であること。
+  各 ruleset の required が生成した一覧であること。どの ruleset も、決定21–26 の規則と required status check を持ち、
+  除外の一覧を空と明記し、作成時に課すかを決定35 の定める値にしていること
+- Unit Test（scripts/repo/repo-settings）: 宣言に無い ruleset の削除は、宣言の ruleset のどれかが無いか重なっているとき、
+  承認者数のほかに違いが在るとき、bypass の一覧を読めないとき、要求を送らないこと（決定35）
 - 突合の検査: 各 ruleset について、宣言と実態の差分が無いこと。宣言に無い ruleset が実在しないこと
 - Static Analysis: 宣言に bypass の列挙が存在しないこと（決定22）
 - Static Analysis: environment の宣言で、管理者による保護の迂回が無効であること（決定4・22）
@@ -565,7 +573,7 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定49）
 - 突合の検査（make repo-settings-drift）: 承認者の ID の集合がちょうど所有者1人で、自己レビューの防止が無効であること。ほかの environment に
   承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定49。Unit Test は scripts/repo/repo-settings）
-- Static Analysis: 決定23 が挙げる各設定と、code owner による review の要求が宣言に存在すること、および宣言の承認者数が1以上であること（決定21）
+- Static Analysis: 決定23 が挙げる各設定と、code owner による review の要求が宣言のどの ruleset にも存在すること、および宣言の承認者数が1以上であること（決定21）
 - 宛先ごとの required check `deploy-source-check-<宛先>` で、その宛先の base の commit の宣言とコードを使い、デフォルトブランチが宣言された線のいずれかであること、head がデフォルトブランチから到達できること、merge の結果の木が head の木と一致することを検査する（決定31・35）。
 - Unit Test（`scripts/repo/repo-settings`）で、head の commit の線の検証の run を、起動のイベントが push でないもの、ブランチが線でないもの、workflow のファイルが違うもの、最新でない attempt、結論が成功でないもの、線の検証の job が skip か失敗のもの、run が0件のものを、どれも成功と数えず失敗すること、読み切れない頁が失敗することを確かめる。昇格の merge の後の確かめで、required の名前の check が期待する workflow のファイルのほかから出ている場合に失敗することを確かめる。宣言の検査で、env を持たないデプロイブランチが失敗することを確かめる（決定31・36）。
 - Unit Test（`scripts/release/promotion-order`）で、先行ごとに、先頭の merge commit の第2親と木の一致、apply の run がちょうど1つ、最新の attempt の完了、両 root の job が1つずつ成功を確かめ、1つの先行が成立すれば成功、どれも成立しないか読み切れなければ失敗することを確かめる。別の commit の run、未完了の attempt、job の欠落と重複、run の0件と2件以上、読み切れない頁、判定の間の先頭の移動と再実行、木は一致するが第2親でない先頭、片方の先行が読めず他方が成立する場合と成立しない場合を含める（決定43）。
@@ -627,6 +635,6 @@ push から取り直しの run が作られるまで以前の成功が数えら�
 - workflow_run の job か、API で付けた status が必須の判定に数えられると文書化された場合
 - merge queue か workflows の規則が、このリポジトリで使えるようになった場合
 - 報告した workflow を区別できる `integration_id` の手段が得られた場合
-- 線の ruleset の gate が待つ plan の数が増え、待ちが長くなった場合
+- 線の gate が待つ plan の数が増え、待ちが長くなった場合
 - develop と staging のどちらの構成も prd と分かれ、先行の apply の成功が prd の apply の見込みを示さなくなったとき（決定43）
 - apply が root ごとの成功を、受付が読める記録として残すようになったとき（決定46 の証拠の読み方）
