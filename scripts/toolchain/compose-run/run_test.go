@@ -514,8 +514,8 @@ func Test_ensureImage(t *testing.T) {
 	t.Run("組み立ての子は錠の fd を継ぎ、残る子孫が終わるまで錠を手放さない", func(t *testing.T) {
 		t.Parallel()
 		// 継がないと、この process だけが落ちたときに、子の組み立ての途中で錠が外れる。
-		script, end := lingering(t)
-		f := &fakeDocker{appear: true, build: script}
+		l := newLinger(t, lingerTurns)
+		f := &fakeDocker{appear: true, build: l.script}
 		d, img, st := setup(t, f)
 
 		_, err := ensureImage(context.Background(), st, img, d)
@@ -523,8 +523,7 @@ func Test_ensureImage(t *testing.T) {
 		require.NoError(t, err)
 		lock := st.path(img, ".build")
 		assert.False(t, freeSoon(t, lock), "子孫がまだ組み立てているのに、次の組み立てが錠を取れる")
-		end()
-		assert.Eventually(t, func() bool { return lockFree(t, lock) }, 10*time.Second, 20*time.Millisecond)
+		l.release(t, lock)
 	})
 }
 
@@ -714,16 +713,15 @@ func Test_runPrune(t *testing.T) {
 
 	t.Run("消す子にも錠を継がせる", func(t *testing.T) {
 		t.Parallel()
-		script, end := lingering(t)
-		f := &fakeDocker{remove: script}
+		l := newLinger(t, lingerTurns)
+		f := &fakeDocker{remove: l.script}
 		d, use := used(t, f, pruneAfter)
 
 		_, err := run(context.Background(), []string{"prune"}, d)
 
 		require.NoError(t, err)
 		assert.False(t, freeSoon(t, use), "prune だけが先に落ちると、消し終わる前に次の起動が始まる")
-		end()
-		assert.Eventually(t, func() bool { return lockFree(t, use) }, 10*time.Second, 20*time.Millisecond)
+		l.release(t, use)
 	})
 
 	t.Run("消す子に token を渡さない", func(t *testing.T) {

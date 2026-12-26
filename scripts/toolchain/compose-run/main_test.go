@@ -72,25 +72,47 @@ func freeSoon(t *testing.T, lock string) bool {
 	return lockFree(t, lock)
 }
 
-// lingerTurns は、lingering の子孫が待つ回数の上限です（1回は 0.02 秒以上）。freeSoon の2秒より十分に長く置く。
+// lingerTurns は、linger の子孫が待つ回数の上限です（1回は 0.02 秒以上）。freeSoon の2秒より十分に長く置く。
 const lingerTurns = 3000
 
-// lingering は、段が終わった後も錠の fd を持って残る子孫を起こす sh の台本と、その子孫を終わらせる関数を返します。
-// 子孫は、終わらせる前に lingerTurns 回を待ち切るか一時ディレクトリが消えれば自分で抜ける。待ち切ったときは印を残し、
-// 終わらせる関数がその印を見てテストを落とす。
-func lingering(t *testing.T) (string, func()) {
+// linger は、段が終わった後も錠の fd を持って残る子孫です。script はそれを起こす sh の台本で、子孫は end が在るか、
+// 一時ディレクトリが消えるか、上限の回数を待ち切れば抜ける。待ち切ったときは expired を残す。
+type linger struct {
+	script, end, expired string
+}
+
+func newLinger(t *testing.T, turns int) linger {
 	t.Helper()
 	dir := t.TempDir()
-	end, expired := filepath.Join(dir, "end"), filepath.Join(dir, "expired")
-	t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
-	script := fmt.Sprintf("(i=0; while [ -d '%s' ] && [ ! -e '%s' ]; do "+
-		"[ \"$i\" -lt %d ] || { : > '%s'; exit 1; }; i=$((i+1)); sleep 0.02; done) >/dev/null 2>&1 &", dir, end, lingerTurns, expired)
+	l := linger{end: filepath.Join(dir, "end"), expired: filepath.Join(dir, "expired")}
+	t.Cleanup(func() { _ = os.WriteFile(l.end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
+	l.script = fmt.Sprintf("(i=0; while [ -d '%s' ] && [ ! -e '%s' ]; do "+
+		"[ \"$i\" -lt %d ] || { : > '%s'; exit 1; }; i=$((i+1)); sleep 0.02; done) >/dev/null 2>&1 &", dir, l.end, turns, l.expired)
 
-	return script, func() {
-		t.Helper()
-		assert.NoFileExists(t, expired, "子孫が、終わらせる前に待ちの上限に達した")
-		require.NoError(t, os.WriteFile(end, nil, 0o600))
-	}
+	return l
+}
+
+// release は、子孫を終わらせ、lock の錠が取れるようになることと、子孫が待ちの上限で抜けたのではないことを確かめます。
+// 上限の印は錠が外れた後に見る。先に見ると、見た直後に上限に達した子孫を見落とす。
+func (l linger) release(t *testing.T, lock string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(l.end, nil, 0o600))
+	assert.Eventually(t, func() bool { return lockFree(t, lock) }, 10*time.Second, 20*time.Millisecond)
+	assert.NoFileExists(t, l.expired, "子孫が、終わらせる前に待ちの上限に達した")
+}
+
+func Test_linger(t *testing.T) {
+	t.Parallel()
+
+	t.Run("終わらせなくても、上限の回数を待ち切れば印を残して抜ける", func(t *testing.T) {
+		t.Parallel()
+		l := newLinger(t, 1)
+
+		require.NoError(t, exec.CommandContext(context.Background(), "sh", "-c", l.script+" wait").Run())
+
+		assert.FileExists(t, l.expired)
+		assert.NoFileExists(t, l.end)
+	})
 }
 
 // fakeDocker は、起動した段と operand を記録します。images はイメージの名前から label のハッシュへの写しで、既定の
