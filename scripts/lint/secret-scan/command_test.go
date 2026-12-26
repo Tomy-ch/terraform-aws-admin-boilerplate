@@ -24,6 +24,7 @@ func Test_command(t *testing.T) {
 
 	for step, want := range map[string][]string{
 		stepResolve:      {"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch-check=%(objectname) %(objecttype)"},
+		stepUnscanned:    {"git", "-c", "core.hooksPath=/dev/null", "rev-list", "--count", sha, "--not", "HEAD", "--remotes=origin"},
 		stepNumstatRange: {"git", "-c", "core.hooksPath=/dev/null", "log", "--no-merges", "-M", "--diff-filter=d", "--format=commit %H", "--numstat", "-z", sha + "..HEAD"},
 		stepNumstatHead:  {"git", "-c", "core.hooksPath=/dev/null", "log", "--no-merges", "-M", "--diff-filter=d", "--format=commit %H", "--numstat", "-z", "HEAD"},
 		stepNumstatLine:  {"git", "-c", "core.hooksPath=/dev/null", "log", "--no-merges", "-M", "--diff-filter=d", "--format=commit %H", "--numstat", "-z", sha},
@@ -62,7 +63,7 @@ func Test_command(t *testing.T) {
 		})
 	}
 
-	for _, step := range []string{stepNumstatRange, stepGitleaksRange, stepTrufflehogRange, stepTrufflehogRangeJSON, stepNumstatLine, stepGitleaksLine, stepTrufflehogLine, stepTrufflehogLineJSON} {
+	for _, step := range []string{stepNumstatRange, stepGitleaksRange, stepTrufflehogRange, stepTrufflehogRangeJSON, stepNumstatLine, stepGitleaksLine, stepTrufflehogLine, stepTrufflehogLineJSON, stepUnscanned} {
 		for name, rev := range map[string]string{"空": "", "ref の名前": "HEAD", "短い sha": sha[:8], "選択肢の形": "--all", "大文字": strings.ToUpper(strings.Repeat("abcdef0123", 4))} {
 			t.Run(step+": rev が "+name+"なら起動せずに落ちる", func(t *testing.T) {
 				t.Parallel()

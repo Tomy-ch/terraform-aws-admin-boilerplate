@@ -12,6 +12,7 @@
 //	secret-scan trufflehog-history [-format text|json]
 //	secret-scan trufflehog-worktree [-format text|json]
 //	secret-scan trivy [-format table|json|sarif]
+//	secret-scan push-refs
 //
 // 範囲の起点は git cat-file --batch-check に stdin で渡して commit へ解決し、解決した完全な sha だけを走査器の引数に
 // 置きます。空・改行を含む・`-` で始まる・解決できない・commit でない起点は、走査器を起動せずに終了コード 2 です
@@ -30,7 +31,9 @@
 // stdout へ書くのは本走査の結果（trufflehog と trivy は要求された形）だけです。CI はそれを機械可読な結果として
 // 数えます。gitleaks の本走査の出力と canary の失敗の詳細は stderr へ出します。
 //
-// 所見・canary が検出しないこと・走査した数のずれは終了コード 1 です。使い方・範囲の起点・入力・対象が0件・
+// push-refs だけは走査器を起動しません。pre-push の stdin を読み、送る commit が範囲の走査の対象に入っているかを確かめます。
+//
+// 所見・canary が検出しないこと・走査した数のずれ・走査の範囲に入らない commit の push は終了コード 1 です。使い方・範囲の起点・入力・対象が0件・
 // 走査器の不全（本走査でも canary でも、想定外の終了コードか読めない出力）・道具を起動できないかシグナルで
 // 終わったこと（toolrun.ErrTool）は 2 です。
 package main
@@ -54,10 +57,12 @@ var (
 	errScan           = xerrors.New("走査器が走査を終えられませんでした")
 	errCanary         = xerrors.New("canary が期待どおりではありません")
 	errFindings       = xerrors.New("秘密の所見があります")
+	errUnscanned      = xerrors.New("秘密の走査の範囲（HEAD まで）に入らない commit を push しようとしています")
+	errPushRef        = xerrors.New("push する ref が commit に行き着かないので、走査できません")
 )
 
 func main() {
-	os.Exit(report(run(os.Args[1:], os.Stdout, os.Stderr, runner{tool: command, git: command, environ: os.Environ(), root: "."}), os.Stderr))
+	os.Exit(report(run(os.Args[1:], os.Stdout, os.Stderr, runner{tool: command, git: command, environ: os.Environ(), root: ".", stdin: pipedStdin(os.Stdin)}), os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer, r runner) error {
@@ -80,6 +85,8 @@ func run(args []string, stdout, stderr io.Writer, r runner) error {
 		return runTrufflehogGit(rest, modeHistory, stdout, stderr, r)
 	case "trufflehog-worktree":
 		return runTrufflehogWorktree(rest, stdout, stderr, r)
+	case "push-refs":
+		return runPushRefs(rest, stderr, r)
 	case "trivy":
 		return runTrivy(rest, stdout, stderr, r)
 	default:
@@ -95,5 +102,14 @@ func report(err error, w io.Writer) int {
 }
 
 func exitCode(err error) int {
-	return toolrun.ExitCode(err, errFindings, errCanary, errMismatch)
+	return toolrun.ExitCode(err, errFindings, errCanary, errMismatch, errUnscanned)
+}
+
+// pipedStdin は、f が端末などの文字デバイスなら nil を、そうでなければ f を返します。手で起動したときに、来ない入力を待ちません。
+func pipedStdin(f *os.File) io.Reader {
+	if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+		return nil
+	}
+
+	return f
 }
