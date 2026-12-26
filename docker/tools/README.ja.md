@@ -92,7 +92,11 @@ lockfile だけを読む。uv と Python は `make setup-host-tools-install` が
 | `node_tool_runner` | `node_tools` | `$(NODE_TOOL)` が前置きとして呼ぶ |
 | `python_tool_runner` | `python_tools` | `$(PY_TOOL)` が前置きとして呼ぶ |
 
-`go_tool_runner` は、Go の module の cache（`/tmp/go-mod`）と build の cache（`/tmp/go-build`）を、名前付きの volume で `docker compose run --rm` の間に持ち越す。volume は compose の project（既定は checkout のディレクトリ名）ごとに分かれ、同じ名前のディレクトリの checkout どうしは共有する。別の利用者（UID）と共有すると cache に書けずに落ちうるので、分けるときは `COMPOSE_PROJECT_NAME` を変える。コンテナは起動のたびに、cache が在れば `go mod verify` で展開済みの中身を取得の時のハッシュと照らしてからコマンドを起動する。cache が空なら照らさないので、go を使わない道具は通信なしで起動できる。cache に無い依存があると（依存を足した checkout で前の volume を使うときなど）、`verify` がそれを取りに行くので通信が要り、通信できなければ go を使わない道具も起動の前に落ちる。そのときは通信できる状態で一度打つか、volume を消す。テストの成功は `GOFLAGS=-count=1` で再利用させない。volume を作り直すときは `docker compose down -v` で消す。置き場の権限はイメージが持ち、volume は最初に付けたイメージの置き場から作られる。make はコンテナを起動する前にイメージを組み直す（`docker compose build` が通ってから `docker compose run --rm -T`）ので、Dockerfile を変えた後も前のイメージの置き場から volume を作らない。前のイメージで作られた volume は、空なら、組み直したイメージで次に付けたときに置き場の権限を受け取る。ビルドのキャッシュが無いと、組み直しが道具を取り直すので通信が要る（go を使わない道具も、そのときは起動の前に落ちる）。
+`go_tool_runner` は、Go の module の cache（`/tmp/go-mod`）と build の cache（`/tmp/go-build`）を、名前付きの volume で `docker compose run --rm` の間に持ち越す。volume は compose の project（既定は checkout のディレクトリ名）ごとに分かれ、同じ名前のディレクトリの checkout どうしは共有する。別の利用者（UID）と共有すると cache に書けずに落ちうるので、分けるときは `COMPOSE_PROJECT_NAME` を変える。コンテナは起動のたびに、cache が在れば `go mod verify` で展開済みの中身を取得の時のハッシュと照らしてからコマンドを起動する。cache が空なら照らさないので、go を使わない道具は通信なしで起動できる。cache に無い依存があると（依存を足した checkout で前の volume を使うときなど）、`verify` がそれを取りに行くので通信が要り、通信できなければ go を使わない道具も起動の前に落ちる。そのときは通信できる状態で一度打つか、volume を消す。テストの成功は `GOFLAGS=-count=1` で再利用させない。volume を作り直すときは `docker compose down -v` で消す。置き場の権限はイメージが持ち、volume は最初に付けたイメージの置き場から作られる。前のイメージで作られた volume は、空なら、新しいイメージで次に付けたときに置き場の権限を受け取る。
+
+これらの service のイメージは、checkout の間で共有する。make は、入力（Dockerfile と、それが写すファイル）のハッシュをイメージの名前にし、その名前が無いときだけ組む。だから入力を変えた後に、前のイメージで道具が走ることはない。層の cache が無いと、組み立てが道具を取るので通信が要る。`docker compose` だけで service を起動すると落ちる。どの入力から組んだイメージかを compose が知らないためである（`context` に在らない場所を書いてある）。
+
+Dockerfile が固定せずに取るもの（OS のパッケージ）は、ハッシュに入らない。新しいものを取るには、`docker image rm` でイメージを、`docker builder prune` で層の cache を消してから、target を打つ。イメージは `docker compose down` では消えない。14日使われていないものは `make tool-image-prune` が消す。
 
 ## 実行方法
 

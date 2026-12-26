@@ -120,6 +120,7 @@ When the PR touched a file that the promotion admission reads
 
 - Delete the network of the worktree's compose project (`<worktree-name>_default`), both after `/submit-pr` (its Step 10) and
   before the worktree is removed. Do not prune, which would also delete other windows' networks.
+- Run `make tool-image-prune` once when the cluster closes. It removes the shared tool images not used for 14 days and keeps the ones in use.
 - Untracked tool workspaces that may remain are `.mise/` and the like.
 
 ## Stamp after the merge

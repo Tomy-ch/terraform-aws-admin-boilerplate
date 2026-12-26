@@ -118,6 +118,7 @@
 
 - その worktree の compose project の network（`<worktree 名>_default`）を、`/submit-pr` の後（その Step 10）と、worktree を
   外す前に消す。他の窓の分まで消す prune はしない。
+- クラスタを閉じるときに、`make tool-image-prune` を1回打つ。14日使われていない道具の共有のイメージを消し、使用中のものは残す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻
