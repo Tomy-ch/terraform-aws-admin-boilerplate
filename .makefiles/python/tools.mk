@@ -4,7 +4,7 @@
 ## mise.toml の版で入れる。照合は PyPI を引かずに lockfile だけを読む。
 
 .PHONY: py-lock ## python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる）
-.PHONY: py-lock-check ## python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用）
+.PHONY: py-lock-check ## python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI用）
 .PHONY: python-tools-image-check ## python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す
 .PHONY: graphify-update ## 手元の木から Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない）
 .PHONY: graphify-query ## 知識グラフへ問う（Q='問い'。既定は make graphify-update の出力、GRAPH=<graph.json> で make graphify-fetch の取得分。LLM を呼ばない）
