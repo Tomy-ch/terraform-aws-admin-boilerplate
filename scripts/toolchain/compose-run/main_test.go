@@ -97,7 +97,7 @@ func newLinger(t *testing.T, turns int) linger {
 func (l linger) release(t *testing.T, lock string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(l.end, nil, 0o600))
-	assert.Eventually(t, func() bool { return lockFree(t, lock) }, 10*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return lockFree(t, lock) }, 10*time.Second, 20*time.Millisecond)
 	assert.NoFileExists(t, l.expired, "子孫が、終わらせる前に待ちの上限に達した")
 }
 
@@ -108,7 +108,9 @@ func Test_linger(t *testing.T) {
 		t.Parallel()
 		l := newLinger(t, 1)
 
-		require.NoError(t, exec.CommandContext(context.Background(), "sh", "-c", l.script+" wait").Run())
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		require.NoError(t, exec.CommandContext(ctx, "sh", "-c", l.script+" wait").Run())
 
 		assert.FileExists(t, l.expired)
 		assert.NoFileExists(t, l.end)
