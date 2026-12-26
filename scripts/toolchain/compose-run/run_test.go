@@ -816,6 +816,7 @@ func Test_command(t *testing.T) {
 			cmd := command(context.Background(), "", []string{"A=b"}, step, tt.operands...)
 
 			assert.Equal(t, tt.want, cmd.Args)
+			assert.Equal(t, []string{"A=b"}, cmd.Env, "受け取った環境だけを子へ渡す")
 			assert.Equal(t, stopGrace, cmd.WaitDelay)
 		})
 	}
