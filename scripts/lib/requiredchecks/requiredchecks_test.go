@@ -85,7 +85,7 @@ func TestReadDir(t *testing.T) {
 		t.Parallel()
 
 		dir := build(t, map[string]string{
-			"lines.json":  required("gate"),
+			"lines.json":  required("ci-gate"),
 			"common.json": deletion,
 			"deploy.json": required("deploy-source-check", "line-gate"),
 		})
@@ -94,7 +94,7 @@ func TestReadDir(t *testing.T) {
 		assert.Equal(t, []Context{
 			{Name: "deploy-source-check", File: filepath.Join(dir, "deploy.json")},
 			{Name: "line-gate", File: filepath.Join(dir, "deploy.json")},
-			{Name: "gate", File: filepath.Join(dir, "lines.json")},
+			{Name: "ci-gate", File: filepath.Join(dir, "lines.json")},
 		}, got)
 	})
 
@@ -102,27 +102,27 @@ func TestReadDir(t *testing.T) {
 		t.Parallel()
 
 		dir := build(t, map[string]string{
-			"lines.json":     required("gate"),
+			"lines.json":     required("ci-gate"),
 			"README.md":      "nope",
 			"sub/other.json": required("other"),
 		})
 		got, err := ReadDir(dir)
 		require.NoError(t, err)
-		assert.Equal(t, []Context{{Name: "gate", File: filepath.Join(dir, "lines.json")}}, got)
+		assert.Equal(t, []Context{{Name: "ci-gate", File: filepath.Join(dir, "lines.json")}}, got)
 	})
 
 	t.Run(".json で終わる名前のディレクトリと、.json の後ろに続きのあるファイルは読まない", func(t *testing.T) {
 		t.Parallel()
 
 		dir := build(t, map[string]string{
-			"lines.json":        required("gate"),
+			"lines.json":        required("ci-gate"),
 			"x.json/other.json": required("other"),
 			"deploy.json.bak":   required("stale"),
 			"deploy.json~":      "nope",
 		})
 		got, err := ReadDir(dir)
 		require.NoError(t, err)
-		assert.Equal(t, []Context{{Name: "gate", File: filepath.Join(dir, "lines.json")}}, got)
+		assert.Equal(t, []Context{{Name: "ci-gate", File: filepath.Join(dir, "lines.json")}}, got)
 	})
 
 	for name, c := range map[string]struct {
@@ -131,8 +131,8 @@ func TestReadDir(t *testing.T) {
 	}{
 		"ruleset が1つも無ければ0件のエラー":              {map[string]string{"README.md": "x"}, ErrNone},
 		"どの ruleset も required を持たなければ0件のエラー": {map[string]string{"common.json": deletion}, ErrNone},
-		"解釈できない ruleset が1つでもあれば読めない":         {map[string]string{"lines.json": required("gate"), "broken.json": "nope"}, ErrRead},
-		"context の空な ruleset が1つでもあれば読めない":    {map[string]string{"lines.json": required("gate"), "deploy.json": required("")}, ErrRead},
+		"解釈できない ruleset が1つでもあれば読めない":         {map[string]string{"lines.json": required("ci-gate"), "broken.json": "nope"}, ErrRead},
+		"context の空な ruleset が1つでもあれば読めない":    {map[string]string{"lines.json": required("ci-gate"), "deploy.json": required("")}, ErrRead},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

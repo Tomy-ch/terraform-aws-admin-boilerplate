@@ -1,4 +1,4 @@
-name: PR Gate
+name: CI Gate
 
 # 線へ入る Pull Request の検査の合否を、1つの gate が決める（ADR-0603 決定17・18。流れは .github/workflows/README.md の
 # 「Pull Request の gate」）。gate は起動した時に一度だけ走るべき検査の集合を宣言から決め、各検査の workflow が自身で起動した
@@ -18,11 +18,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-gate-${{ github.ref }}
+  group: ci-gate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  gate:
+  ci-gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     permissions:

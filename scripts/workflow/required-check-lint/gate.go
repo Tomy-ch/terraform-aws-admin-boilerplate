@@ -24,10 +24,10 @@ import (
 
 // gate・線の検証・手動の検証の workflow の形（ADR-0603 決定17・19・37・38）。
 const (
-	prGateFile          = "pr-gate.yaml"
+	ciGateFile          = "ci-gate.yaml"
 	lineVerifyFile      = "line-verify.yaml"
 	scheduledVerifyFile = "scheduled-verify.yaml"
-	gateJob             = "gate"
+	gateJob             = "ci-gate"
 	lineGateJob         = "line-gate"
 	localWorkflowPrefix = "./.github/workflows/"
 
@@ -541,7 +541,7 @@ func deploySet(set string) bool {
 	return set == setDeployEnv || of
 }
 
-// linesRulesetFindings は、線の ruleset の required の context がちょうど gate の1つであることを検査します
+// linesRulesetFindings は、線の ruleset の required の context がちょうど ci-gate の1つであることを検査します
 // （決定35）。gate のほかの context は、gate が結果を待つ検査と二重に required になるか、gate の判定の外で報告される。
 func linesRulesetFindings(in gateInput) []lintreport.Finding {
 	var got []string
@@ -1285,8 +1285,8 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 		for _, j := range d.jobs {
 			var msg string
 			switch {
-			case j.id == gateJob && base != prGateFile:
-				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", gateJob, prGateFile)
+			case j.id == gateJob && base != ciGateFile:
+				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", gateJob, ciGateFile)
 			case j.id == lineGateJob && base != lineVerifyFile:
 				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", lineGateJob, lineVerifyFile)
 			case strings.HasPrefix(j.id, checksdecl.CallerPrefix) && contexts[j.id]:
