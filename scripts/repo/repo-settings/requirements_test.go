@@ -123,8 +123,6 @@ func Test_rulesetRequirements(t *testing.T) {
 		{"exclude を配列でなくする", `"exclude": []`, `"exclude": ""`, errRulesetPolicy},
 		{"作成時の扱いを省く", `"do_not_enforce_on_create"`, `"other"`, errRulesetPolicy},
 		{"緩めた値を、大文字小文字の違うキーで隠す", `"enforcement": "active"`, `"enforcement": "disabled", "Enforcement": "active"`, errRegion},
-		{"required の一覧のキーを大文字にする", `"required_status_checks": [`, `"REQUIRED_STATUS_CHECKS": [`, errRegion},
-		{"required の一覧を別のルールへ移す", `"require_code_owner_review": true,`, `"require_code_owner_review": true, "required_status_checks": [],`, errRegion},
 		{"対象を変える", `"refs/heads/`, `"refs/heads/x`, errRulesetDrift},
 		{"対象を文字列でなくする", `"include": [`, `"include": [1,`, errRulesetDrift},
 		{"context を object でなくする", `"required_status_checks": [`, `"required_status_checks": ["x", `, errRulesetDrift},
@@ -161,6 +159,11 @@ func Test_rulesetRequirements(t *testing.T) {
 				writeFile(t, root, s.path, mustReplace(t, src, m.from, m.to))
 			})
 		}
+		fails("required の一覧を大文字小文字の違うキーに隠し、生成する区間を別のルールへ移す", errRegion, func(t *testing.T, root, src string) {
+			t.Helper()
+			src = mustReplace(t, src, `"required_status_checks": [`, `"REQUIRED_STATUS_CHECKS": [`)
+			writeFile(t, root, s.path, mustReplace(t, src, `"require_code_owner_review": true,`, `"require_code_owner_review": true, "required_status_checks": [],`))
+		})
 		fails("ファイルを消す", errMissingRuleset, func(t *testing.T, root, _ string) {
 			t.Helper()
 			require.NoError(t, os.Remove(filepath.Join(root, s.path)))
