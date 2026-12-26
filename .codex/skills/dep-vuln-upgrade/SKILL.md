@@ -135,7 +135,8 @@ the date its window opens, and, if you dragged in a parent, the reason. **Do not
 - [ ] Confirmed bumps that cross a major version or drag in a parent with the user
 - [ ] Ran `make ai-go-cooldown-gate`, and returned the decision to the user if it caught something
 - [ ] Ran one scanner after the bump and reported its output as is
-- [ ] Confirmed that it no longer reports an ID it reported before the bump, or reported 「修正は未確認」 with the missing output
+- [ ] For each advisory you were given, reported one result: gone (the same scanner reported it before the bump and no longer does), still reported,
+      or 「修正は未確認」 with the missing output
 - [ ] Reported `go-tidy-check` / `go-test` / `go-lint` as 「CI で確かめる」
 - [ ] If a suppression was added, wrote the reason, the impact and the condition for withdrawal
 - [ ] Did not commit / push

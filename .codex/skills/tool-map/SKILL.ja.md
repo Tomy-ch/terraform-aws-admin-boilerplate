@@ -141,5 +141,5 @@ graph LR
 - [ ] 文書にした規則に沿って依存を検出した（自己参照を除き、壊れた辺を記録した）
 - [ ] 報告が Summary、Inventory Tables、Dependency Graph（Mermaid）、Notes を持つ
 - [ ] 単独の項目が図の中で孤立したノードとして現れる
-- [ ] `--output=file` なら、ファイルを書き、対象に絞って `make ai-md-lint` を1回走らせ、その後の修正を「CI で確かめる」と報告した。（`tmp/` の下なら、lint していないと報告した）
+- [ ] `--output=file` なら、ファイルを書いた。そのうえで、それに `make ai-md-lint` を1回走らせて後の直しを「CI で確かめる」と報告したか、`tmp/` の下なら lint していないと報告した
 - [ ] `--output=file` なら、確かめた出力先の外のパスを変えていない
