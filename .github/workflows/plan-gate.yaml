@@ -1,4 +1,7 @@
 name: Plan Gate
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # plan の検査（checks.json の plan_env）をまとめて起動する（ADR-0603 決定17、ADR-0601 決定9）。資格情報を取る plan の job は、
 # インフラ内コードの検出が成功した後にだけ、workflow_call で呼ぶ。起動条件は宛先と path の和で生成し、どの plan を呼ぶかは
@@ -7,7 +10,7 @@ name: Plan Gate
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
     paths:

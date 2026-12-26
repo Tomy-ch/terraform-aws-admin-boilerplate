@@ -142,7 +142,7 @@ Rewrite the README to match reality.
 ### 6. Verify with Markdown Lint
 
 Limit the MD_GLOBS of `make ai-md-fix` to the actual output file. If the file has generated regions, format a temporary copy and apply only the fixes to the human-written regions.
-Then run `make ai-md-lint`, fix the target's violations, and re-check. Report violations outside the target. Do not report completion until the check succeeds.
+Run `make ai-md-lint` on the actual output file using the same `MD_GLOBS`. Run fix and lint once at the end. Correct remaining in-scope violations by hand and report those fixes as 「CI で確かめる」. Report any out-of-scope violations. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 ### 7. Report
 
@@ -157,7 +157,7 @@ Report the entries you added / removed / fixed, and the files you wrote.
 - [ ] Each child directory with its own README is a one-line digest plus a link (not expanded).
 - [ ] **Did not touch terraform-docs generated regions** (checked with `git diff`).
 - [ ] Confirmed that removed entries are not referenced from elsewhere.
-- [ ] `make ai-md-lint` finished clean.
+- [ ] Ran `make ai-md-lint` once on the target README and reported subsequent fixes as 「CI で確かめる」.
 - [ ] Did not rewrite any file other than the target README.
 
 ## Notes

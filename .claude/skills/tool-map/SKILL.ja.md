@@ -145,21 +145,13 @@ graph LR
 `--output=file` なら、報告を書いた後に次を走らせる。
 
 ```sh
-make ai-md-fix
-make ai-md-lint
+make ai-md-fix MD_GLOBS=<output path>
+make ai-md-lint MD_GLOBS=<output path>
 ```
 
-`make md-fix` はリポジトリ全体に `markdownlint-cli2 --fix` を走らせ、よくある問題（見出し／リスト／コードブロックの周りの空行の置き方、行末の空白、ファイル末尾の改行など）を自動で直す。続いて `make md-lint` が、結果が `.markdownlint-cli2.yaml` に照らして綺麗であることを確かめる。
+`make md-fix` は `markdownlint-cli2 --fix` を走らせ、よくある問題（見出し・リスト・コードブロックの前後の空行、行末の空白、ファイル末尾の改行など）を自動で直す。`make md-lint` が、その結果を `.markdownlint-cli2.yaml` に照らして検査する。`MD_GLOBS` が無いと、どちらもリポジトリ全体に効き、`md-fix` は無関係な Markdown を書き換えうる。
 
-`make ai-md-lint` が残りのエラーを報告したら:
-
-1. lint の出力を読む。
-2. 違反を手で直す（自動の修正では解けない規則。例 見出しの階層、重複した見出し、裸の URL）。
-3. 綺麗になるまで `make ai-md-fix`、続いて `make ai-md-lint` を走らせ直す。
-
-`make ai-md-lint` が綺麗に終わるまで、コマンドが完了したと報告しない。
-
-`make md-fix` はリポジトリ全体に作用するので、報告と無関係な Markdown のファイルを変えることがある。完了を報告するとき、そのようなファイルを列挙し、ユーザーが広がった変更の一式を見直せるようにする。
+1回走らせる。残ったものは手で直す（自動の修正では解けない規則。例: 見出しの階層、見出しの重複、裸の URL）。全体は CI が検査するので、ここで繰り返さない。走らせた後に直したものは「CI で確かめる」と報告する（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。`tmp/` は手元でも CI でも lint の除外なので、その下へ書いたなら、この段を飛ばし、lint していないと述べる。
 
 `--output=inline` なら、この手順を飛ばす（ファイルを書いていない）。
 
@@ -182,5 +174,5 @@ make ai-md-lint
 - [ ] 文書にした規則に沿って依存を検出した（自己参照を除き、壊れた辺を記録した）
 - [ ] 報告が Summary、Inventory Tables、Dependency Graph（Mermaid）、Notes を持つ
 - [ ] 単独の項目が図の中で孤立したノードとして現れる
-- [ ] `--output=file` なら、ファイルを書き、`make ai-md-lint` が綺麗に終わる
-- [ ] `--output=file` なら、確かめた出力先（と `make md-fix` の副作用）の外のパスを変えていない
+- [ ] `--output=file` なら、ファイルを書いた。そのうえで、それに `make ai-md-lint` を1回走らせて後の直しを「CI で確かめる」と報告したか、`tmp/` の下なら lint していないと報告した
+- [ ] `--output=file` なら、確かめた出力先の外のパスを変えていない

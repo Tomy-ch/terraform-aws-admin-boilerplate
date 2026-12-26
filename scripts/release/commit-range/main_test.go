@@ -87,6 +87,13 @@ func Test_report(t *testing.T) {
 		})
 	}
 
+	t.Run("-allow-empty の0件だけは終了コード 3 で、失敗として報告しない", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		assert.Equal(t, 3, report(errEmptyRange, &out))
+		assert.Empty(t, out.String())
+	})
+
 	t.Run("実行形式の所見だけは終了コード 1", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer

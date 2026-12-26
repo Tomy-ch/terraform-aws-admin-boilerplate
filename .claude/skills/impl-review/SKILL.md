@@ -1,12 +1,12 @@
 ---
 name: impl-review
 description: >-
-  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance and placement, gate discipline, security, correctness, declaration drift and documentation accuracy — plus a mechanical stage that actually runs the gates the change touches. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under *Review arrangement* in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
+  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance and placement, gate discipline, security, correctness, declaration drift and documentation accuracy — plus a mechanical stage that reads what CI's gates said about the change. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under *Review arrangement* in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
 ---
 
 # Impl Review
 
-Independent, adversarial, **different-model** code review you can run locally. The implementer's own model has blind spots; the whole point is to review with another model so those blind spots get caught. Built on the finder → verify pattern, plus a mechanical stage that runs the gates the change touches instead of predicting what they would say.
+Independent, adversarial, **different-model** code review you can run locally. The implementer's own model has blind spots; the whole point is to review with another model so those blind spots get caught. Built on the finder → verify pattern, plus a mechanical stage that reads what CI's gates said about the change instead of predicting it.
 
 ## When to Use
 
@@ -271,12 +271,18 @@ an architecture violation and as a type-design suggestion, and shipping both dou
 - Keep **CONFIRMED** and **PLAUSIBLE** findings. Drop **REFUTED** (but keep a count for the report).
 - For a critical/high finding where a single verdict feels shaky, spawn 2–3 verifiers and go by majority — diversity beats one opinion on the findings that matter.
 
-## Step 4 — Mechanical Verification (actually run the gates)
+## Step 4 — Mechanical Verification (read what the gates said)
 
-**Deterministic check output outranks the lenses' reports.** Actually run the gates that match the areas touched, and
-put their results in the report. Never write "it should pass" without running them.
+**Deterministic check output outranks the lenses' reports.** Put what the gates of the areas touched said in the report.
+The place to read it is the Pull Request's CI: when the head under review has a Pull Request, read each gate's result there
+(`gh pr checks <n>`, and the failed step's log). When CI has not reported on that head yet, when there is no Pull Request, or
+when the review covers uncommitted changes (CI never saw them), write 「CI で確かめる」 for the gate. Never write "it should pass" for a gate nobody ran.
 
-| Area touched | What to run |
+*Commands to use* in `AGENTS.md` decides whether to run a check locally. In this skill that means one case:
+a single gate settles whether a finding is right. Run that gate once, over the smallest scope that settles it, after the
+findings are collected.
+
+| Area touched | Gates that judge it |
 | --- | --- |
 | `scripts/**` | `make ai-go-test` / `make ai-go-lint` / `make ai-go-fmt-check` / `make ai-test-mapping` / `make ai-cover-gate` |
 | `docs/adr/**` / `usecases/*/docs/adr/**` | `make ai-adr-lint` |
@@ -288,8 +294,8 @@ put their results in the report. Never write "it should pass" without running th
 | `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
 | `.makefiles/terraform/**` / `scripts/terraform/tf-gates/**` / `scripts/terraform/tf-policy/**` | `make ai-tf-validate` (run the canary before the main sweep) / `make ai-tf-policy` |
 
-**Before running, confirm with `make help` that each target exists** (match the name with `ai-` removed). This table is the
-current wiring; do not report having run a target that `make` does not have. What is not wired is owned by `AGENTS.md` *Current wiring state*
+**Before naming a gate, confirm with `make help` that the target exists** (match the name with `ai-` removed). This table is the
+current wiring; do not report a result for a target that `make` does not have. What is not wired is owned by `AGENTS.md` *Current wiring state*
 — writing "passed" for something that does not exist is the report this skill must avoid most.
 
 **Report results exactly as they themselves reported.** Do not report through a filter that drops lines or counts.
@@ -305,7 +311,8 @@ Produce one Japanese report:
 スコープ: <base>...HEAD（<N> files） / lens: <実際に走らせた lens のみを列挙>
 Codex: <model>（<推奨の理由 / 呼び出し側の指定>） / <完了・指摘 n 件 | 未実行（理由） | 失敗（理由） | 時間切れ>
 finder の由来: Claude のレンズ <a> 件 / Codex <b> 件 / 両方 <c> 件（dedup 後）
-実行したゲート: <走らせた make ターゲットと、それぞれの判定>
+ゲートの結果: <CI で読んだゲートと判定（head の SHA） / 手元で走らせたゲートと判定>
+CI で確かめるゲート: <まだ結果の無いゲート。無ければ「無し」>
 未監査の観点: テスト（/test-review）・コメント（/settle-comments）は本スキルの対象外
 
 ### CONFIRMED（要対応）
@@ -319,7 +326,7 @@ finder の由来: Claude のレンズ <a> 件 / Codex <b> 件 / 両方 <c> 件�
 
 ### 補足
 - REFUTED: <n> 件（finder が挙げたが verifier が否定。由来別に Claude <x> / Codex <y> / 両方 <z>）
-- 走らせなかったゲートと、その理由（触れていない区分 / 未配線）
+- 対象外のゲートと、その理由（触れていない区分 / 未配線）
 - 他スキルが所管する観点として気づいた点（あれば。所管スキル名を添える）
 ```
 
@@ -335,7 +342,7 @@ Phase Protocol, and this line only records what this run did not cover.
 
 Order by **tier first, then severity within the tier**, CONFIRMED before PLAUSIBLE (Precedence rule 1).
 Mark every finding that is waiting on a higher-tier decision as `保留` and name what it waits on
-(rule 2). Always state which gates ran and which did not — silent omission reads as "covered everything" when it was not.
+(rule 2). Always state which gates reported and which are left to CI — silent omission reads as "covered everything" when it was not.
 
 ## Step 6 — Post Findings as Inline PR Comments (default; opt out with `--no-comment`)
 
@@ -403,14 +410,14 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 - ✅ Run finders concurrently (one message, multiple `Agent` calls) — `adversarial-reviewer` for every lens except `doc-accuracy`, which runs on `doc-reviewer` — and launch the Codex reviewer (Step 2a) in the same message.
 - ✅ Count findings by origin (Claude のレンズ / Codex / 両方), and state on the `Codex:` line which model ran and why — or why it did not run.
 - ✅ Independently verify every finding before reporting; drop REFUTED.
-- ✅ Actually run the gates that match the areas touched, and put their output in **exactly as they themselves reported**. Put failed gates before the findings.
+- ✅ Read the results of the gates that match the areas touched from CI, put them in **exactly as they themselves reported**, and write 「CI で確かめる」 for a gate with no result yet. Put failed gates before the findings.
 - ✅ State on the `未監査の観点:` line of every report that the tests and the comment stock were not audited here.
 - ✅ By default, post the CONFIRMED + PLAUSIBLE findings to the branch's PR as inline review comments (Step 6); suppress with `--no-comment` or when no open PR exists.
 - ✅ Confirm once before posting to the PR (outward action); anchor each comment to its `path:line`, fold off-diff findings into the review summary.
 - ❌ Post REFUTED findings, or use `REQUEST_CHANGES` / `APPROVE` — the posted review is advisory `COMMENT` only.
 - ❌ Mutate source at all — every lens reports, the user fixes.
 - ❌ Grow a lens that audits the tests or the comments, or invoke `/test-review` or `/settle-comments` from here.
-- ❌ Write "it should pass" without running a gate, or report a gate's verdict through a filter that drops lines or counts.
+- ❌ Write "it should pass" for a gate nobody ran, or report a gate's verdict through a filter that drops lines or counts.
 - ❌ Order the report by severity alone, report one fact as two findings from two tiers, let a lower-tier lens raise a higher finding's severity, or silently reorder the tiers when a lower finding looks critical — present both and ask.
 - ❌ Let a reviewer run on the same model as the implementer.
 - ❌ Adopt a Codex finding without `review-verifier`, show Codex a tree that contains `tmp/`, or drop a failed / timed-out Codex run silently.
@@ -424,7 +431,7 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 - [ ] Finders fanned out concurrently via `adversarial-reviewer` (including `gate-discipline` / `declaration-drift` according to the areas touched) and, when documents were touched, `doc-reviewer` (`doc-accuracy`) — no test lens, no comment lens.
 - [ ] Duplicate facts folded into the higher tier; report ordered by tier then severity; lower-tier findings waiting on a higher one marked `保留`.
 - [ ] Every finding independently verified — Codex's included; REFUTED dropped (count kept, by origin).
-- [ ] Actually ran the gates of the areas touched and put their output in the report (failed gates before the findings).
+- [ ] Put the CI results of the gates of the areas touched in the report (failed gates before the findings), and 「CI で確かめる」 for those with no result yet.
 - [ ] No other skill invoked from this run.
-- [ ] Single Japanese report: CONFIRMED → PLAUSIBLE, gates run and gates not run stated explicitly, `未監査の観点:` line present.
+- [ ] Single Japanese report: CONFIRMED → PLAUSIBLE, gate results and gates left to CI stated explicitly, `未監査の観点:` line present.
 - [ ] Unless `--no-comment` / no PR: confirmed once, then posted CONFIRMED + PLAUSIBLE as inline PR comments (off-diff → summary body); REFUTED excluded; `event: COMMENT`.

@@ -55,7 +55,7 @@ GitHub Release の本文にもする（`scripts/release/release/main.go` の `no
 
 - `<FROM_TAG>` が `origin` に在り、`HEAD` から辿れる。
 - 作業ツリーは汚れていてよいが、リリースノートに載るのは commit 済みの変更（`<FROM_TAG>` から `HEAD` までのもの）だけである。`git status --porcelain` が空でなければ、書く前に一度だけユーザーへ伝える。
-- 生成したファイルを commit するとき、保護ブランチの上で直接作業しない（AGENTS.md の Git 規約を見る）。保護の集合は `.github/settings/rulesets/common.json` の `conditions.ref_name.include` で、`.github/settings/branches.json` から生成される。git の状態を*読む*ためには現在のブランチをそのまま使うが、保護ブランチの上に居るなら、適切な feature ブランチで commit するようユーザーへ伝える。
+- 生成したファイルを commit するとき、保護ブランチの上で直接作業しない（AGENTS.md の Git 規約を見る）。保護の集合は `.github/settings/rulesets/` の各 ruleset の `conditions.ref_name.include` で、`.github/settings/branches.json` から生成される。git の状態を*読む*ためには現在のブランチをそのまま使うが、保護ブランチの上に居るなら、適切な feature ブランチで commit するようユーザーへ伝える。
 
 ## 変更してよい範囲
 
@@ -239,7 +239,7 @@ merge でない各 commit の件名を見て、区分へ振り分ける。この
 ### 6. Markdown Lint で確かめる
 
 `make ai-md-fix` の MD_GLOBS を実際の出力ファイルに限定する。生成区間を持つ場合は一時コピーで整形し、人が書く区間の修正だけを反映する。
-続いて `make ai-md-lint` を実行し、対象の違反を直して再検査する。対象外の違反は報告する。検査が成功するまで完了と報告しない。
+同じ `MD_GLOBS` で実際の出力先に絞って `make ai-md-lint` を走らせる。自動修正と lint は最後に1回ずつ行う。対象内の残りの違反は手で直し、その修正は「CI で確かめる」と報告する。対象外の違反があれば報告する。検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。
 
 ### 7. 最後の確かめ
 
@@ -262,7 +262,7 @@ merge でない各 commit の件名を見て、区分へ振り分ける。この
 - [ ] 完了として閉じた issue を集め、除いたもの（定期の報告など）を節の冒頭に書いた
 - [ ] 下見をユーザーが確かめた
 - [ ] `.github/release/<NEW_VERSION>.md` を書いた
-- [ ] `make ai-md-lint` が違反なしで終わる
+- [ ] 対象に絞って `make ai-md-lint` を1回走らせ、その後の修正は「CI で確かめる」と報告した。
 - [ ] git の操作をしていないことをユーザーへ伝えた
 
 ## 補足

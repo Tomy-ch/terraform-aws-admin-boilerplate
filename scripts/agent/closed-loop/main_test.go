@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,39 +73,115 @@ func Test_run(t *testing.T) {
 		f.createErr = true
 		assert.Equal(t, 1, run([]string{"send"}, st, f.run, noEnv, &bytes.Buffer{}))
 	})
-	t.Run("weekly は表を出して 0、読めなければ 1", func(t *testing.T) {
+	t.Run("weekly は、指定が無ければ置き場の時計で既定の週を決めて 0", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.list = "[]"
+		st := newRepo(t)
+		st.Now = func() time.Time { return time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC) }
 		var out bytes.Buffer
-		assert.Equal(t, 0, run([]string{"weekly"}, newRepo(t), f.run, noEnv, &out))
-		assert.Contains(t, out.String(), "週次の集計")
+		assert.Equal(t, 0, run([]string{"weekly"}, st, f.run, noEnv, &out))
+		assert.Contains(t, out.String(), "期間: 2026-12-14 から 2026-12-20 まで（JST）")
+	})
+	t.Run("weekly は環境変数の期間を集計して 0", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.list = "[]"
+		env := func(k string) string {
+			return map[string]string{"CLOSED_LOOP_FROM": "2026-12-01", "CLOSED_LOOP_TO": "2026-12-10"}[k]
+		}
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"weekly"}, newRepo(t), f.run, env, &out))
+		assert.Contains(t, out.String(), "期間: 2026-12-01 から 2026-12-10 まで（JST）")
+	})
+	t.Run("weekly は Issue を読めなければ 1", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
 		f.listFail = true
 		assert.Equal(t, 1, run([]string{"weekly"}, newRepo(t), f.run, noEnv, &bytes.Buffer{}))
 	})
-	t.Run("report は本文を出し、gh を起動しない", func(t *testing.T) {
+	t.Run("weekly は期間の指定が誤っていれば、gh を起動せずに 2", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		env := func(k string) string { return map[string]string{"CLOSED_LOOP_TO": "/home/user"}[k] }
+		var out bytes.Buffer
+		assert.Equal(t, 2, run([]string{"weekly"}, newRepo(t), f.run, env, &out))
+		assert.Contains(t, out.String(), errPeriod.Error())
+		assert.NotContains(t, out.String(), "/home/user", "指定の値を出さない")
+		assert.Empty(t, f.calls)
+	})
+	t.Run("report は窓の段の間を出し、gh も git も起動しない", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
 		f := newFake()
 		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"report"}, st, f.run, noEnv, &out))
-		assert.Contains(t, out.String(), "## 件数")
+		assert.Contains(t, out.String(), "openedAt → commitAt: 1200秒")
 		assert.Empty(t, f.calls)
 	})
+	t.Run("report と send-dry は索引が壊れていれば 1", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		require.NoError(t, os.MkdirAll(st.Root, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(st.Root, indexFile), []byte("{"), 0o600))
+		assert.Equal(t, 1, run([]string{"report"}, st, newFake().run, noEnv, &bytes.Buffer{}))
+		assert.Equal(t, 1, run([]string{"send-dry"}, st, newFake().run, noEnv, &bytes.Buffer{}))
+	})
+	t.Run("send-dry は宛先と本文を出し、gh を起動しない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		f := newFake()
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"send-dry"}, st, f.run, noEnv, &out))
+		assert.Contains(t, out.String(), blockStart)
+		assert.Equal(t, [][]string{{"git", "remote", "get-url", "origin"}}, f.calls)
+	})
+}
+
+func Test_shown(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	assert.Equal(t, 0, shown(nil, &out))
+	assert.Empty(t, out.String())
+	assert.Equal(t, 1, shown(errIndex, &out))
+	assert.Contains(t, out.String(), errIndex.Error())
 }
 
 // noEnv は、どの環境変数も空の getenv。
 func noEnv(string) string { return "" }
 
+// sessionEnvOf は、Claude Code が session を渡すのと同じ getenv。
+func sessionEnvOf(session string) func(string) string {
+	return func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return session
+		}
+		return ""
+	}
+}
+
+func Test_sessionOf(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{}
+	getenv := func(k string) string { return env[k] }
+	assert.Empty(t, sessionOf(getenv))
+	// Claude Code が起動した Codex には、両方の変数が渡る。
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID"} {
+		env[k] = k
+		assert.Equal(t, k, sessionOf(getenv))
+	}
+}
+
 func Test_mark(t *testing.T) {
 	t.Parallel()
-	t.Run("いまの窓に打刻して 0", func(t *testing.T) {
+	t.Run("動かしている session の窓に打刻して 0", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup"}
 		require.NoError(t, st.OnEvent(ev, false))
-		assert.Equal(t, 0, run([]string{"mark", "prOpenedAt"}, st, newFake().run, noEnv, &bytes.Buffer{}))
+		assert.Equal(t, 0, run([]string{"mark", "prOpenedAt"}, st, newFake().run, sessionEnvOf("s1"), &bytes.Buffer{}))
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		assert.Len(t, ws[0].Marks["prOpenedAt"], 1)
@@ -118,7 +195,7 @@ func Test_mark(t *testing.T) {
 			if k == "CLOSED_LOOP_MARK" {
 				return "commitAt"
 			}
-			return ""
+			return sessionEnvOf("s1")(k)
 		}
 		assert.Equal(t, 0, run([]string{"mark"}, st, newFake().run, getenv, &bytes.Buffer{}))
 		ws, err := st.Windows()
@@ -126,21 +203,33 @@ func Test_mark(t *testing.T) {
 		assert.Len(t, ws[0].Marks["commitAt"], 1)
 		assert.Equal(t, 2, run([]string{"mark"}, st, newFake().run, noEnv, &bytes.Buffer{}), "名前が空なら一覧の外")
 	})
+	t.Run("session の分からない所では何もせずに 0", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup"}
+		require.NoError(t, st.OnEvent(ev, false))
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"mark", "commitAt"}, st, newFake().run, noEnv, &out))
+		assert.Empty(t, out.String())
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		assert.Empty(t, ws[0].Marks)
+	})
 	t.Run("窓が無ければ何もせずに 0", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		assert.Equal(t, 0, mark(newRepo(t), "commitAt", &out))
+		assert.Equal(t, 0, mark(newRepo(t), "s1", "commitAt", &out))
 		assert.Empty(t, out.String())
 	})
 	t.Run("一覧の外の段は 2", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, 2, mark(newRepo(t), "nopeAt", &bytes.Buffer{}))
+		assert.Equal(t, 2, mark(newRepo(t), "s1", "nopeAt", &bytes.Buffer{}))
 	})
 	t.Run("設定が読めなければ 1", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		require.NoError(t, os.Remove(filepath.Join(st.Repo, closedloop.ConfigFile)))
-		assert.Equal(t, 1, mark(st, "commitAt", &bytes.Buffer{}))
+		assert.Equal(t, 1, mark(st, "s1", "commitAt", &bytes.Buffer{}))
 	})
 }
 

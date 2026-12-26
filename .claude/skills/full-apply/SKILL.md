@@ -3,7 +3,7 @@ name: full-apply
 description: >-
   Apply the findings recorded under `tmp/skills/reviews/` by `full-verify`, fixing them top-down by severity and deferring anything that needs design judgment. The counterpart to the read-only `full-verify`. Use it when asked to 「レビュー指摘を直して」, "apply reviews", or "full apply". Do NOT use it to produce the review in the first place (`full-verify`) or to apply findings from `impl-review` / `test-review`, which report to the user rather than to that directory.
 argument-hint: '[--reviews-dir tmp/skills/reviews] [--severity critical|high|medium|low] [--scope <dirs csv>] [--pace dir|file|all] [--dry-run]'
-allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(gofmt:*), Bash(go build:*), Bash(go vet:*), Bash(go test:*), Bash(make ai-go-fmt:*), Bash(make ai-go-lint:*), Bash(make ai-go-test:*), Bash(mise install:*), Bash(mise exec:*)
+allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(go version:*), Bash(GOWORK=off go -C scripts test:*), Bash(make ai-go-fmt:*), Bash(mise install:*), Bash(mise exec:*)
 ---
 
 # Full Apply
@@ -60,12 +60,11 @@ mechanism itself is delegated to the `commit` skill (see 6.).
 
 1. Confirm `mod_*.md` exists in `--reviews-dir` (default `tmp/skills/reviews`). If not, tell the user "run
    `full-verify` first" and exit.
-2. **Check go toolchain connectivity** (this repository is Go / mise-managed). `make ai-go-fmt` / `make
-   ai-go-lint` / `make ai-go-test` are the canonical paths. If `go`/`make` fails due to a broken GOROOT or version
+2. **Check go toolchain connectivity** (this repository is Go / mise-managed) with `go version`. If `go`/`make` fails due to a broken GOROOT or version
    mismatch, make the mise-managed go explicit — verify connectivity with `mise exec go -- go
    version`, or if there's a pin mismatch, align with `mise install`. Do not directly rummage through
-   a specific machine's mise install path (leave no environment-dependent hacks). Ensure
-   `go build/vet/test` passes before starting. For a pin mismatch, you may ask the user whether to
+   a specific machine's mise install path (leave no environment-dependent hacks). Do not
+   run the build, vet or tests here. For a pin mismatch, you may ask the user whether to
    "align `mise.toml` to reality" (do not fix it on your own).
 
 ### 1. Confirm Scope / Severity / Stop Granularity (Once)
@@ -129,7 +128,7 @@ Process each `mod_*.md` top-down (in the severity-selected order). Per file:
 5. **If deferring**: do not touch it; record ⏭️ with a reason in the ledger and the mod.
 6. On to the next finding / next file.
 
-When the fixes for a file (or directory) are gathered, do **5. verify → 6. commit → 7. record**.
+When the fixes for a directory are gathered, do **5. verify** once, then **6. commit → 7. record**.
 
 ### Judgment Policy (Fix vs Suspicious = Defer)
 
@@ -167,22 +166,21 @@ When in doubt, defer. Deferral is not a demerit; leaving a reason is the value.
 
 ### 5. Verify
 
-For the fixed package, pass at minimum **gofmt / build / vet / test**:
+Format with `make ai-go-fmt`. Then, once per directory rather than once per fix, run the tests of the packages
+you fixed (`go test` also compiles them):
 
 ```bash
-gofmt -l <changed.go>            # empty output = formatting OK
-go build ./path/to/pkg/...
-go vet ./path/to/pkg/...
-go test ./path/to/pkg/...
+GOWORK=off go -C scripts test ./<fixed package>
 ```
 
-If possible, the canonical `make ai-go-fmt` → `make ai-go-lint` → `make ai-go-test`. If a test depends on a specific
+*Commands to use* in `AGENTS.md` decides whether to run a check locally; lint, the full
+test run and the Terraform checks are left to CI, and the report says 「CI で確かめる」 for them. If a test depends on a specific
 structure of the existing implementation, always confirm the fix did not break it. Do not commit a
-fix that does not go green, and if the cause requires judgment, roll it back to deferred.
+fix whose tests fail, and if the cause requires judgment, roll it back to deferred.
 
 ### 6. Commit
 
-The commit mechanism (prefix convention, `--no-verify` during splitting, the `Co-Authored-By` footer,
+The commit mechanism (prefix convention, the `Co-Authored-By` footer,
 the protected-branch prohibition, pre-push confirmation, base = latest release/*, git identity) is
 **canonical in the `commit` skill**. Do not restate it here; follow `commit`'s conventions. Only the
 full-apply-specific points:
@@ -190,7 +188,7 @@ full-apply-specific points:
 - **`Refs:` footer**: put `Refs: <reviews-dir>/mod_*.md (severity…)` in the body to map the commit to
   the finding md (the `commit` skill also recognizes this footer).
 - The logical unit is in many cases **per mod or per file** (consistent with stop granularity `dir`).
-  Verification was done in 5.
+  Step 5 holds what was run and what is left to CI; carry its result over as it is.
 
 After committing, get the short hash `git rev-parse --short HEAD` (used in the 7. record).
 

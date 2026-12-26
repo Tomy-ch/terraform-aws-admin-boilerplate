@@ -97,11 +97,11 @@ func checkAgentBodies(bodies []agentBody, targets targetSet, spans func(string) 
 			dirs = append(dirs, b.dir)
 		}
 		n, f, err := bodyMakeRefs(b, targets, spans)
+		findings = append(findings, f...)
 		if err != nil {
-			return nil, 0, err
+			return findings, 0, err
 		}
 		perDir[b.dir] += n
-		findings = append(findings, f...)
 	}
 
 	refs := 0
@@ -115,14 +115,14 @@ func checkAgentBodies(bodies []agentBody, targets targetSet, spans func(string) 
 }
 
 // bodyMakeRefs は、役の本文 b の make の参照を照らし、照らした件数と違反を返します。span の抽出が lib/mdscan と
-// 食い違えば誤りを返します。
+// 食い違えば誤りを、それまでに見つけた違反と一緒に返します。
 func bodyMakeRefs(b agentBody, targets targetSet, spans func(string) []codeSpan) (int, []lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	refs := 0
 	for _, line := range mdscan.Lines(b.body) {
 		got := spans(line.Text)
 		if err := sameSpans(got, mdscan.InlineCodes(line.Text)); err != nil {
-			return 0, nil, xerrors.Wrapf(err, "%s:%d", b.file, line.Number)
+			return 0, findings, xerrors.Wrapf(err, "%s:%d", b.file, line.Number)
 		}
 		for _, s := range got {
 			if !makeInvocation.MatchString(s.text) {

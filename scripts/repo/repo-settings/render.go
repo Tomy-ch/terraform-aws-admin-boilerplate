@@ -7,7 +7,7 @@ import (
 	"io"
 	"math"
 	"reflect"
-	"strconv"
+	"slices"
 	"strings"
 
 	"scripts/lib/xerrors"
@@ -16,144 +16,166 @@ import (
 // jsonParseFormat は、JSON を読めなかった誤りの文の書式。
 const jsonParseFormat = "JSON の解釈: %v"
 
+const (
+	rulePullRequest  = "pull_request"
+	ruleStatusChecks = "required_status_checks"
+)
+
 var (
-	errInclude       = xerrors.New("conditions.ref_name.include を1つに定められません")
+	errRegion        = xerrors.New("宣言の生成する区間を1つに定められません")
 	errRulesetPolicy = xerrors.New("保護設定の宣言が ADR-0603 の要求を満たしません")
 )
 
-type includeSpan struct {
+// literalKeyChars は、宣言のキーに使える文字。ruleset の API のキーはどれもこの範囲に収まる。
+const literalKeyChars = "abcdefghijklmnopqrstuvwxyz0123456789_"
+
+// arrayElement は、[walkValue] の path で配列の要素を表す1段。
+const arrayElement = "[]"
+
+// 宣言の生成する区間（配列）の、最上位からの path。
+var (
+	includePath  = []string{"conditions", "ref_name", "include"}
+	contextsPath = []string{"rules", arrayElement, "parameters", ruleStatusChecks}
+)
+
+type regionSpan struct {
 	start, end int
 	indent     string
 }
 
-// locateInclude は src の conditions.ref_name.include の配列の位置を返します。
-// どの階層でもキーの重複を拒む —— encoding/json は後の値を黙って採る。
-func locateInclude(src []byte) (includeSpan, error) {
-	dec := json.NewDecoder(bytes.NewReader(src))
-	var spans []includeSpan
-	if err := walkValue(dec, src, nil, &spans); err != nil {
-		return includeSpan{}, err
+// locateRegion は src の target の配列の位置を返します。
+// どの階層でもキーの重複と [literalKeyChars] の外の文字を拒む —— encoding/json は大文字小文字の違うキーも同じ欄へ
+// 読み、後の値を黙って採るので、検査した値と GitHub へ送る値が食い違う。
+func locateRegion(src []byte, target []string) (regionSpan, error) {
+	w := regionWalker{dec: json.NewDecoder(bytes.NewReader(src)), src: src, target: target}
+	if err := w.walkValue(nil); err != nil {
+		return regionSpan{}, err
 	}
-	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
-		return includeSpan{}, xerrors.Wrap(errInclude, "値の後に余分な内容があります")
+	if _, err := w.dec.Token(); !xerrors.Is(err, io.EOF) {
+		return regionSpan{}, xerrors.Wrap(errRegion, "値の後に余分な内容があります")
 	}
-	if len(spans) != 1 {
-		return includeSpan{}, xerrors.Wrapf(errInclude, "%d 件見つかりました", len(spans))
+	if len(w.spans) != 1 {
+		return regionSpan{}, xerrors.Wrapf(errRegion, "%s が %d 件見つかりました", strings.Join(target, "."), len(w.spans))
 	}
-	return spans[0], nil
+	return w.spans[0], nil
 }
 
-// walkValue は dec の次の値を1つ読み、path が conditions.ref_name の object の include を spans へ集めます。
-func walkValue(dec *json.Decoder, src []byte, path []string, spans *[]includeSpan) error {
-	tok, err := dec.Token()
+type regionWalker struct {
+	dec    *json.Decoder
+	src    []byte
+	target []string
+	spans  []regionSpan
+}
+
+func (w *regionWalker) token() (json.Token, error) {
+	tok, err := w.dec.Token()
 	if err != nil {
-		return xerrors.Wrapf(errInclude, jsonParseFormat, err)
+		return nil, xerrors.Wrapf(errRegion, jsonParseFormat, err)
+	}
+	return tok, nil
+}
+
+// walkValue は、path に在る次の値を1つ読みます。
+func (w *regionWalker) walkValue(path []string) error {
+	keyEnd := int(w.dec.InputOffset())
+	tok, err := w.token()
+	if err != nil {
+		return err
 	}
 	delim, ok := tok.(json.Delim)
+	target := slices.Equal(path, w.target)
+	if target && delim != '[' {
+		return xerrors.Wrapf(errRegion, "%s が配列ではありません", strings.Join(path, "."))
+	}
 	if !ok {
 		return nil
 	}
-	switch delim {
-	case '{':
-		keys := map[string]bool{}
-		for dec.More() {
-			keyTok, err := dec.Token()
-			if err != nil {
-				return xerrors.Wrapf(errInclude, jsonParseFormat, err)
-			}
-			key, _ := keyTok.(string)
-			if keys[key] {
-				return xerrors.Wrapf(errInclude, "キー %q が %s で重複しています", key, strings.Join(path, "."))
-			}
-			keys[key] = true
-			if key == "include" && len(path) == 2 && path[0] == "conditions" && path[1] == "ref_name" {
-				span, err := readInclude(dec, src)
-				if err != nil {
-					return err
-				}
-				*spans = append(*spans, span)
-				continue
-			}
-			if err := walkValue(dec, src, append(append([]string{}, path...), key), spans); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for dec.More() {
-			if err := walkValue(dec, src, append(append([]string{}, path...), "[]"), spans); err != nil {
-				return err
-			}
-		}
+	start := int(w.dec.InputOffset()) - 1
+	if delim == '{' {
+		err = w.walkObject(path)
+	} else {
+		err = w.walkArray(path)
 	}
-	if _, err := dec.Token(); err != nil {
-		return xerrors.Wrapf(errInclude, jsonParseFormat, err)
+	if err != nil {
+		return err
+	}
+	if _, err := w.token(); err != nil {
+		return err
+	}
+	if target {
+		w.spans = append(w.spans, regionSpan{start: start, end: int(w.dec.InputOffset()), indent: lineIndent(w.src, keyEnd)})
 	}
 	return nil
 }
 
-// readInclude は include のキーの直後から配列を読み、その範囲を返します。要素は文字列に限ります。
-func readInclude(dec *json.Decoder, src []byte) (includeSpan, error) {
-	keyEnd := int(dec.InputOffset())
-	tok, err := dec.Token()
-	if err != nil {
-		return includeSpan{}, xerrors.Wrapf(errInclude, jsonParseFormat, err)
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
-		return includeSpan{}, xerrors.Wrap(errInclude, "include が配列ではありません")
-	}
-	start := keyEnd + bytes.IndexByte(src[keyEnd:], '[')
-	for dec.More() {
-		item, err := dec.Token()
+func (w *regionWalker) walkObject(path []string) error {
+	keys := map[string]bool{}
+	for w.dec.More() {
+		tok, err := w.token()
 		if err != nil {
-			return includeSpan{}, xerrors.Wrapf(errInclude, jsonParseFormat, err)
+			return err
 		}
-		if _, ok := item.(string); !ok {
-			return includeSpan{}, xerrors.Wrap(errInclude, "include の要素が文字列ではありません")
+		key, _ := tok.(string)
+		if strings.Trim(key, literalKeyChars) != "" {
+			return xerrors.Wrapf(errRegion, "キー %q（%s）に、英小文字・数字・_ でない文字があります", key, strings.Join(path, "."))
+		}
+		if keys[key] {
+			return xerrors.Wrapf(errRegion, "キー %q が %s で重複しています", key, strings.Join(path, "."))
+		}
+		keys[key] = true
+		if err := w.walkValue(append(slices.Clone(path), key)); err != nil {
+			return err
 		}
 	}
-	if _, err := dec.Token(); err != nil {
-		return includeSpan{}, xerrors.Wrapf(errInclude, jsonParseFormat, err)
-	}
-	lineStart := bytes.LastIndexByte(src[:keyEnd], '\n') + 1
-	line := src[lineStart:keyEnd]
-	indent := line[:len(line)-len(bytes.TrimLeft(line, " \t"))]
-	return includeSpan{start: start, end: int(dec.InputOffset()), indent: string(indent)}, nil
+	return nil
 }
 
-// renderInclude は src の include の区間を patterns で置き換えた内容を返します。区間の外のバイトは変えません。
-func renderInclude(src []byte, patterns []string) ([]byte, error) {
-	span, err := locateInclude(src)
+func (w *regionWalker) walkArray(path []string) error {
+	for w.dec.More() {
+		if err := w.walkValue(append(slices.Clone(path), arrayElement)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func lineIndent(src []byte, offset int) string {
+	line := src[bytes.LastIndexByte(src[:offset], '\n')+1 : offset]
+	return string(line[:len(line)-len(bytes.TrimLeft(line, " \t"))])
+}
+
+// renderRegion は src の target の区間を value で置き換えた内容を返します。区間の外のバイトは変えません。
+func renderRegion(src []byte, target []string, value any) ([]byte, error) {
+	span, err := locateRegion(src, target)
 	if err != nil {
 		return nil, err
 	}
-	itemIndent := span.indent + "  "
-	var b strings.Builder
-	b.WriteString("[\n")
-	for i, p := range patterns {
-		b.WriteString(itemIndent)
-		b.WriteString(strconv.Quote(p))
-		if i < len(patterns)-1 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent(span.indent, "  ")
+	if err := enc.Encode(value); err != nil {
+		return nil, xerrors.Wrapf(errRegion, "%s の生成: %v", strings.Join(target, "."), err)
 	}
-	b.WriteString(span.indent + "]")
-	out := make([]byte, 0, len(src))
-	out = append(out, src[:span.start]...)
-	out = append(out, b.String()...)
-	out = append(out, src[span.end:]...)
-	return out, nil
+	return slices.Concat(src[:span.start], bytes.TrimRight(buf.Bytes(), "\n"), src[span.end:]), nil
 }
 
-// verifyInclude は、書き換えた内容をデコードし直し、include が want と等しいことを確かめます。
-// 区間の位置の計算とは別の経路で、生成の結果を突き合わせる（ADR-0702 決定15）。
-func verifyInclude(rendered []byte, want []string) error {
-	got, err := decodeInclude(rendered)
+// verifyRegions は、書き換えた内容をデコードし直し、対象と required の一覧が include と checks に等しいことを
+// 確かめます。区間の位置の計算とは別の経路で、生成の結果を突き合わせる（ADR-0702 決定15）。
+func verifyRegions(rendered []byte, include []string, checks []statusCheck) error {
+	gotInclude, err := decodeInclude(rendered)
 	if err != nil {
 		return xerrors.Wrap(err, "書き換えた内容")
 	}
-	if !reflect.DeepEqual(got, want) {
-		return xerrors.Wrapf(errInclude, "書き換えた include が %d 件で、宣言の %d 件と一致しません", len(got), len(want))
+	if !slices.Equal(gotInclude, include) {
+		return xerrors.Wrapf(errRegion, "書き換えた include %v が、宣言の %v と一致しません", gotInclude, include)
+	}
+	gotChecks, err := decodeStatusChecks(rendered)
+	if err != nil {
+		return xerrors.Wrap(err, "書き換えた内容")
+	}
+	if !slices.Equal(gotChecks, checks) {
+		return xerrors.Wrapf(errRegion, "書き換えた required の context %v が、宣言の %v と一致しません", gotChecks, checks)
 	}
 	return nil
 }
@@ -166,30 +188,8 @@ type rulesetRule struct {
 // githubActionsAppID は、GitHub Actions の app の ID（`gh api /apps/github-actions`）。
 const githubActionsAppID = 15368
 
-// foreignReporters は、報告元を GitHub Actions に限っていない required の context を返します（ADR-0603 決定34）。
-// integration_id が無い context は、書き込み権限で投稿できる commit status でも満たせる。
-func foreignReporters(checks []any) []string {
-	var out []string
-	for i, item := range checks {
-		check, ok := item.(map[string]any)
-		if !ok {
-			out = append(out, fmt.Sprintf("required の %d 番目の要素が object ではありません", i+1))
-			continue
-		}
-		id, _ := check["integration_id"].(float64)
-		if id != githubActionsAppID {
-			out = append(out, fmt.Sprintf("required の context %v の integration_id が GitHub Actions（%d）ではありません", check["context"], githubActionsAppID))
-		}
-	}
-	return out
-}
-
-// requiredRules は、役割ごとに宣言が持たなければならないルール（ADR-0603 決定23・35）。
-var requiredRules = map[string][]string{
-	roleCommon: {"deletion", "non_fast_forward", "pull_request"},
-	roleLines:  {"required_status_checks"},
-	roleDeploy: {"required_status_checks"},
-}
+// requiredRules は、どの ruleset も自分で持たなければならないルール（ADR-0603 決定23・26・35）。
+var requiredRules = []string{"deletion", "non_fast_forward", rulePullRequest, ruleStatusChecks}
 
 // rulesetPolicyDecl は、[checkRuleset] が見る ruleset の宣言の欄。
 type rulesetPolicyDecl struct {
@@ -198,36 +198,34 @@ type rulesetPolicyDecl struct {
 	Enforcement string `json:"enforcement"`
 	Conditions  struct {
 		RefName struct {
-			Exclude []string `json:"exclude"`
+			Exclude *[]string `json:"exclude"`
 		} `json:"ref_name"`
 	} `json:"conditions"`
 	BypassActors *[]any        `json:"bypass_actors"`
 	Rules        []rulesetRule `json:"rules"`
 }
 
-// checkRuleset は保護設定の宣言が、spec の役割について ADR-0603 決定21-23・34 の Static Analysis の項目を満たすかを
-// 見ます。enforcement・target・exclude はどの役割にも課す —— どれを緩めても、決定22 の bypass と同じく全ルールが外れる。
-// name はファイル名と等しいことを課す。突合は ruleset を名前で対応させる。
+// checkRuleset は、人が書く宣言が ADR-0603 決定21-23・26・35 の検査項目を満たすかを確かめます。
+// enforcement・target・exclude も課す —— 緩めると、保護対象にどのルールも効かなくなる。
+// name は突合のキーなので、ファイル名から .json を除いた名前と一致させる。
 func checkRuleset(src []byte, spec rulesetSpec) error {
 	var decl rulesetPolicyDecl
 	if err := json.Unmarshal(src, &decl); err != nil {
 		return xerrors.Wrapf(errRulesetPolicy, jsonParseFormat, err)
 	}
-	required, ok := requiredRules[spec.role]
-	if !ok {
-		return xerrors.Wrapf(errRulesetPolicy, "未知の役割 %q", spec.role)
-	}
 	problems := rulesetShapeProblems(decl, spec.name)
 	rules, dups := rulesetRulesByType(decl.Rules)
 	problems = append(problems, dups...)
-	problems = append(problems, statusCheckProblems(rules)...)
-	for _, t := range required {
+	for _, t := range requiredRules {
 		if _, ok := rules[t]; !ok {
 			problems = append(problems, "ルール "+t+" がありません")
 		}
 	}
-	if pr, ok := rules["pull_request"]; ok {
+	if pr, ok := rules[rulePullRequest]; ok {
 		problems = append(problems, pullRequestProblems(pr)...)
+	}
+	if rsc, ok := rules[ruleStatusChecks]; ok {
+		problems = append(problems, statusCheckProblems(rsc, spec.role)...)
 	}
 	if len(problems) > 0 {
 		return xerrors.Wrapf(errRulesetPolicy, "%s", strings.Join(problems, "; "))
@@ -248,8 +246,8 @@ func rulesetShapeProblems(decl rulesetPolicyDecl, want string) []string {
 	if decl.Enforcement != "active" {
 		problems = append(problems, `enforcement が "active" ではありません`)
 	}
-	if len(decl.Conditions.RefName.Exclude) != 0 {
-		problems = append(problems, "conditions.ref_name.exclude が空ではありません")
+	if e := decl.Conditions.RefName.Exclude; e == nil || len(*e) != 0 {
+		problems = append(problems, "conditions.ref_name.exclude が空の配列ではありません")
 	}
 	if decl.BypassActors == nil || len(*decl.BypassActors) != 0 {
 		problems = append(problems, "bypass_actors が空の配列ではありません")
@@ -271,19 +269,18 @@ func rulesetRulesByType(list []rulesetRule) (map[string]map[string]any, []string
 	return rules, problems
 }
 
-// statusCheckProblems は、required_status_checks のルールがあれば、その context が1件も無いことと、報告元を
-// GitHub Actions に限っていない context（[foreignReporters]）を返します。
-func statusCheckProblems(rules map[string]map[string]any) []string {
-	rsc, ok := rules["required_status_checks"]
-	if !ok {
-		return nil
-	}
+// statusCheckProblems は、required_status_checks のルールの parameters rsc が、区分 role の要求を満たさない欄を返します
+// （ADR-0603 決定35）。作成時に課さないのは線だけで、デプロイブランチには作成時も課し、宛先の先頭への追従（strict）は
+// 求めない。省略も拒む。context の一覧は生成する区間なので、ここでは見ない。
+func statusCheckProblems(rsc map[string]any, role string) []string {
 	var problems []string
-	checks, _ := rsc["required_status_checks"].([]any)
-	if len(checks) == 0 {
-		problems = append(problems, "required_status_checks の context が1件もありません")
+	if onLine := role == roleLine; rsc["do_not_enforce_on_create"] != onLine {
+		problems = append(problems, fmt.Sprintf("required_status_checks の do_not_enforce_on_create が %t ではありません", onLine))
 	}
-	return append(problems, foreignReporters(checks)...)
+	if role == roleDeploy && rsc["strict_required_status_checks_policy"] != false {
+		problems = append(problems, "required_status_checks の strict_required_status_checks_policy が false ではありません")
+	}
+	return problems
 }
 
 // pullRequestProblems は、pull_request のルールの parameters pr が ADR-0603 の要求を満たさない欄を返します。

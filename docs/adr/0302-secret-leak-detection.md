@@ -63,7 +63,7 @@ This repository is a boilerplate. The ones who paste secrets are those who use t
 
    The range for a push to a line is limited to the history reachable from that commit so that the line's pass or fail is decided only by the commits that entered the line. Commits that exist only on branches outside the line are scanned by the scheduled run (decision 8).
 
-7. The local hook is fast feedback, and CI holds the enforcement (ADR-0501 decision 26). Before the hook layer is introduced, this layer holds with CI alone.
+7. The local hook stops a secret before a push publishes it, and CI holds the enforcement (ADR-0501 decision 26). The hook scans on every push, whether or not the push leaves a net difference in files, and rejects a push that contains commits outside the scan range. Before the hook layer is introduced, this layer holds with CI alone.
 8. The scheduled run targets the full history because updates to detection rules make past commits detectable after the fact. A diff scan on Pull Requests alone cannot find secrets that entered before a rule update.
 
 ### Suppression

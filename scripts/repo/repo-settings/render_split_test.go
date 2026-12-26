@@ -11,27 +11,29 @@ func Test_rulesetShapeProblems(t *testing.T) {
 
 	t.Run("要求を満たせば所見は無い", func(t *testing.T) {
 		t.Parallel()
-		decl := rulesetPolicyDecl{Name: "common", Target: "branch", Enforcement: "active", BypassActors: &[]any{}}
-		assert.Empty(t, rulesetShapeProblems(decl, "common"))
+		decl := rulesetPolicyDecl{Name: "release", Target: "branch", Enforcement: "active", BypassActors: &[]any{}}
+		decl.Conditions.RefName.Exclude = &[]string{}
+		assert.Empty(t, rulesetShapeProblems(decl, "release"))
 	})
 
 	t.Run("満たさない欄を name・target・enforcement・exclude・bypass_actors の順に返す", func(t *testing.T) {
 		t.Parallel()
 		decl := rulesetPolicyDecl{Name: "x", Target: "tag", Enforcement: "evaluate"}
-		decl.Conditions.RefName.Exclude = []string{"a"}
+		decl.Conditions.RefName.Exclude = &[]string{"a"}
 		assert.Equal(t, []string{
-			`name が "common" ではありません`,
+			`name が "release" ではありません`,
 			`target が "branch" ではありません`,
 			`enforcement が "active" ではありません`,
-			"conditions.ref_name.exclude が空ではありません",
+			"conditions.ref_name.exclude が空の配列ではありません",
 			"bypass_actors が空の配列ではありません",
-		}, rulesetShapeProblems(decl, "common"))
+		}, rulesetShapeProblems(decl, "release"))
 	})
 
 	t.Run("bypass_actors が空でなければ所見を返す", func(t *testing.T) {
 		t.Parallel()
-		decl := rulesetPolicyDecl{Name: "common", Target: "branch", Enforcement: "active", BypassActors: &[]any{"x"}}
-		assert.Equal(t, []string{"bypass_actors が空の配列ではありません"}, rulesetShapeProblems(decl, "common"))
+		decl := rulesetPolicyDecl{Name: "release", Target: "branch", Enforcement: "active", BypassActors: &[]any{"x"}}
+		decl.Conditions.RefName.Exclude = &[]string{}
+		assert.Equal(t, []string{"bypass_actors が空の配列ではありません"}, rulesetShapeProblems(decl, "release"))
 	})
 }
 
@@ -59,24 +61,29 @@ func Test_rulesetRulesByType(t *testing.T) {
 func Test_statusCheckProblems(t *testing.T) {
 	t.Parallel()
 
-	t.Run("required_status_checks のルールが無ければ所見は無い", func(t *testing.T) {
-		t.Parallel()
-		assert.Nil(t, statusCheckProblems(map[string]map[string]any{"deletion": nil}))
-	})
-
-	t.Run("context が1件も無ければ所見を返す", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, []string{"required_status_checks の context が1件もありません"}, statusCheckProblems(map[string]map[string]any{"required_status_checks": {}}))
-	})
-
-	t.Run("報告元を GitHub Actions に限らない context を返す", func(t *testing.T) {
-		t.Parallel()
-		rules := map[string]map[string]any{"required_status_checks": {"required_status_checks": []any{
-			map[string]any{"context": "a", "integration_id": float64(githubActionsAppID)},
-			map[string]any{"context": "b"},
-		}}}
-		assert.Equal(t, []string{"required の context b の integration_id が GitHub Actions（15368）ではありません"}, statusCheckProblems(rules))
-	})
+	const (
+		create = "do_not_enforce_on_create"
+		strict = "strict_required_status_checks_policy"
+	)
+	for name, c := range map[string]struct {
+		role string
+		rsc  map[string]any
+		want []string
+	}{
+		"線が作成時に課さなければ所見は無い":         {roleLine, map[string]any{create: true, strict: false}, nil},
+		"線の strict は見ない":            {roleLine, map[string]any{create: true, strict: true}, nil},
+		"線が作成時も課せば所見を返す":            {roleLine, map[string]any{create: false}, []string{"required_status_checks の do_not_enforce_on_create が true ではありません"}},
+		"線が作成時の扱いを省けば所見を返す":         {roleLine, map[string]any{}, []string{"required_status_checks の do_not_enforce_on_create が true ではありません"}},
+		"デプロイブランチが作成時も課せば所見は無い":     {roleDeploy, map[string]any{create: false, strict: false}, nil},
+		"デプロイブランチが作成時に課さなければ所見を返す":  {roleDeploy, map[string]any{create: true, strict: false}, []string{"required_status_checks の do_not_enforce_on_create が false ではありません"}},
+		"デプロイブランチが strict なら所見を返す":  {roleDeploy, map[string]any{create: false, strict: true}, []string{"required_status_checks の strict_required_status_checks_policy が false ではありません"}},
+		"デプロイブランチが2つとも省けば、2つの所見を返す": {roleDeploy, nil, []string{"required_status_checks の do_not_enforce_on_create が false ではありません", "required_status_checks の strict_required_status_checks_policy が false ではありません"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, statusCheckProblems(c.rsc, c.role))
+		})
+	}
 }
 
 func Test_pullRequestProblems(t *testing.T) {

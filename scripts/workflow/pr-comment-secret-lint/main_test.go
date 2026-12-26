@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,14 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		require.NoError(t, run([]string{"-workflows", dir}, &out))
 		assert.Contains(t, out.String(), "コメント投稿 job 1 件")
+	})
+
+	t.Run("正常な workflow があっても、別の workflow を読めなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		dir := writeWorkflows(t, map[string]string{"a.yaml": commentingJob})
+		require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "z.yaml")))
+		var out bytes.Buffer
+		require.ErrorContains(t, run([]string{"-workflows", dir}, &out), "z.yaml")
 	})
 
 	t.Run("他の secret を渡していれば落ちる", func(t *testing.T) {
@@ -247,6 +256,91 @@ func Test_scanWorkflow(t *testing.T) {
 	})
 }
 
+func Test_scanWorkflow_bodyProducer(t *testing.T) {
+	t.Parallel()
+
+	const src = "jobs:\n  scan:\n    steps:\n      - run: make x\n        env:\n          T: ${{ secrets.OTHER }}\n" +
+		"  comment:\n    steps:\n      - uses: actions/download-artifact@v8\n        with:\n          artifact-ids: ${{ needs.scan.outputs.body }}\n" +
+		"      - uses: ./.github/actions/upsert-pr-comment\n"
+
+	t.Run("本文の artifact を渡す job の secret は違反", func(t *testing.T) {
+		t.Parallel()
+		got := scanWorkflow("a.yaml", src)
+		assert.Equal(t, 1, got.commentingJobs)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.yaml", Line: 6, Message: "job `scan` は " + commentAction + " を使う job へ artifact を渡すため `secrets.OTHER` を渡せません" + maskNote},
+		}, got.findings)
+	})
+
+	t.Run("見出しのコロンの前に空白のあるコメントの job が、ほかの job の後ろに在っても、渡す job の secret は違反", func(t *testing.T) {
+		t.Parallel()
+		spaced := strings.Replace(src, "  comment:\n", "  other:\n    steps:\n      - run: x\n  comment :\n", 1)
+		require.NotEqual(t, src, spaced)
+		got := scanWorkflow("a.yaml", spaced).findings
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "job `scan` は")
+	})
+
+	t.Run("YAML として読めなければ、照らせないことを違反にする", func(t *testing.T) {
+		t.Parallel()
+		got := scanWorkflow("a.yaml", src+"        with: [\n")
+		require.Len(t, got.findings, 1)
+		assert.Contains(t, got.findings[0].Message, "YAML として読めず")
+	})
+
+	t.Run("コメントしない job が取る artifact の出どころは見ない", func(t *testing.T) {
+		t.Parallel()
+		other := strings.Replace(src, "      - uses: ./.github/actions/upsert-pr-comment\n", "", 1)
+		require.NotEqual(t, src, other)
+		assert.Empty(t, scanWorkflow("a.yaml", other).findings)
+	})
+}
+
+func Test_bodyProducers(t *testing.T) {
+	t.Parallel()
+
+	const head = "jobs:\n  comment :\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n      - uses: actions/download-artifact@v8\n        with:"
+	producers := func(t *testing.T, src string) (map[string]bool, error) {
+		t.Helper()
+		return bodyProducers(src)
+	}
+
+	for name, c := range map[string]struct {
+		with string
+		want map[string]bool
+	}{
+		"artifact-ids が名指す job": {"\n          artifact-ids: ${{ needs.repo-lint.outputs.body }}\n", map[string]bool{"repo-lint": true}},
+		"引用符付きのキー":              {"\n          \"artifact-ids\" : ${{ needs.a.outputs.x }}\n", map[string]bool{"a": true}},
+		"フロースタイル":               {" {\"artifact-ids\": \"${{ needs.a.outputs.x }}\"}\n", map[string]bool{"a": true}},
+		"添字形":                   {"\n          artifact-ids: ${{ needs['a'].outputs.x }}\n", map[string]bool{"a": true}},
+		"1行に複数の job":            {"\n          artifact-ids: ${{ needs.a.outputs.x }},${{ needs.b.outputs.x }}\n", map[string]bool{"a": true, "b": true}},
+		"次の行へ続く値":               {"\n          artifact-ids: >-\n            ${{ needs.a.outputs.x }},\n            ${{ needs.b.outputs.x }}\n          path: ${{ needs.c.outputs.x }}\n", map[string]bool{"a": true, "b": true}},
+		"行末のコメントは読まない":          {"\n          artifact-ids: ${{ needs.a.outputs.x }} # needs.b.outputs.x\n", map[string]bool{"a": true}},
+		"出力だけを読む job は含めない":     {"\n          status: ${{ needs.scan.outputs.status }}\n", map[string]bool{}},
+		"自分の step の出力は含めない":     {"\n          artifact-ids: ${{ steps.up.outputs.artifact-id }}\n", map[string]bool{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := producers(t, head+c.with)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	t.Run("コメントしない job の artifact-ids は読まない", func(t *testing.T) {
+		t.Parallel()
+		got, err := producers(t, "jobs:\n  a:\n    steps:\n      - with:\n          artifact-ids: ${{ needs.b.outputs.x }}\n")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("読めない YAML はエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := producers(t, "jobs: [\n")
+		require.Error(t, err)
+	})
+}
+
 func Test_usesCommentAction(t *testing.T) {
 	t.Parallel()
 
@@ -304,7 +398,7 @@ func Test_jobFindings(t *testing.T) {
 			{Number: 4, Text: "  ok: ${{ secrets.GITHUB_TOKEN }}"},
 			{Number: 5, Text: "  token: ${{ secrets.B }}"},
 		}}
-		got := jobFindings("a.yaml", job)
+		got := jobFindings("a.yaml", job, "は "+commentAction+" を使う")
 		require.Len(t, got, 2)
 		assert.Equal(t, []int{3, 5}, []int{got[0].Line, got[1].Line})
 		assert.Equal(t, "a.yaml", got[0].File)
@@ -318,13 +412,13 @@ func Test_jobFindings(t *testing.T) {
 		assert.Equal(t, []lintreport.Finding{
 			{File: "a.yaml", Line: 6, Message: "job `lint` は " + commentAction + " を使うため `secrets.B` を渡せません" + maskNote},
 			{File: "a.yaml", Line: 6, Message: "job `lint` は " + commentAction + " を使うため `secrets.A` を渡せません" + maskNote},
-		}, jobFindings("a.yaml", job))
+		}, jobFindings("a.yaml", job, "は "+commentAction+" を使う"))
 	})
 
 	t.Run("許可されない参照が無ければ空を返す", func(t *testing.T) {
 		t.Parallel()
 		job := workflow.Job{ID: "lint", Lines: []workflow.Line{{Number: 1, Text: "  ok: ${{ secrets.GITHUB_TOKEN }}"}}}
-		assert.Empty(t, jobFindings("a.yaml", job))
+		assert.Empty(t, jobFindings("a.yaml", job, "は "+commentAction+" を使う"))
 	})
 }
 

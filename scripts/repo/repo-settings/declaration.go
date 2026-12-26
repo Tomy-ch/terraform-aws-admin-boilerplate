@@ -263,18 +263,22 @@ func requiredDeployFrom(name string) (string, bool) {
 	}
 }
 
-// rulesetIncludes は、保護対象の全集合（common の conditions.ref_name.include に置く値）を返します。
-// 線は階層をまたいで保護する。
+// rulesetIncludes は、保護対象の全集合を返します。すべての ruleset の対象を合わせたものと等しい（[checkCoverage]）。
 func rulesetIncludes(b branches) []string {
 	out := make([]string, 0, len(b.Deploy)+len(b.Lines.Prefixes()))
 	for _, name := range b.DeployNames() {
-		out = append(out, "refs/heads/"+name)
+		out = append(out, deployInclude(name))
 	}
 	for _, prefix := range b.Lines.Prefixes() {
-		out = append(out, "refs/heads/"+prefix+"**/*")
+		out = append(out, lineInclude(prefix))
 	}
 	return out
 }
+
+func deployInclude(branch string) string { return "refs/heads/" + branch }
+
+// lineInclude は、prefix の線の ref のパターン。階層をまたいで保護する。
+func lineInclude(prefix string) string { return "refs/heads/" + prefix + "**/*" }
 
 // workflow の印 `# branch-set: <集合>` が名指す集合。
 const (
@@ -282,9 +286,9 @@ const (
 	setRuleset = "ruleset"
 	setDeploy  = workflow.SetDeploy
 	setLines   = workflow.SetLines
-	// setGate は、線の ruleset の対象（各線。[linesIncludes] と同じ集合）。
+	// setGate は、線の ruleset の対象を合わせた集合（各線）。
 	setGate = "gate"
-	// setDeployEnv は、env を持つデプロイブランチの集合（ruleset deploy-<branch> の対象を合わせたもの）。
+	// setDeployEnv は、env を持つデプロイブランチの集合（デプロイブランチの ruleset の対象を合わせたもの）。
 	setDeployEnv = "deploy-env"
 	// setReleaseBaseLines は、release_base のデプロイブランチと各線の集合（知識グラフを公開する workflow の起動条件）。
 	setReleaseBaseLines = "release-base-lines"

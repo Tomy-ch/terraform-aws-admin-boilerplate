@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -14,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runsServer は、workflow runs の API の形で runs を per_page ごとに返す試しの server。handler が nil でなければ、それで
-// 応答を差し替える。
 func runsServer(t *testing.T, runs []wfRun, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +42,6 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 	require.NoError(t, json.NewEncoder(w).Encode(v))
 }
 
-// manyRuns は、ID が 1 から n の、別々の workflow のファイルの成功した run を返す。
 func manyRuns(n int) []wfRun {
 	var all []wfRun
 	for i := range n {
@@ -53,13 +51,13 @@ func manyRuns(n int) []wfRun {
 }
 
 func listOf(srv *httptest.Server) runsLister {
-	return ghAPI(srv.Client(), srv.URL, "o/r", "tok").list
+	return ghAPI(srv.Client(), srv.URL, srv.URL+"/graphql", "o/r", "tok").list
 }
 
 func Test_ghAPI(t *testing.T) {
 	t.Parallel()
 
-	t.Run("list は actions/runs を、created は actions/runs/<ID> を読む", func(t *testing.T) {
+	t.Run("list・created・jobs は REST の actions/runs の下を、pull は GraphQL の URL を読む", func(t *testing.T) {
 		t.Parallel()
 		srv := runsServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -67,17 +65,28 @@ func Test_ghAPI(t *testing.T) {
 				writeJSON(t, w, map[string]any{"total_count": 1, "workflow_runs": []wfRun{done(1, wfA, "success")}})
 			case "/repos/o/r/actions/runs/42":
 				writeJSON(t, w, map[string]any{"created_at": t0})
+			case "/repos/o/r/actions/runs/42/attempts/1/jobs":
+				writeJSON(t, w, map[string]any{"total_count": 1, "jobs": []runJob{{Name: "j"}}})
+			case "/graphql":
+				writeJSON(t, w, pullResponse("head", prTarget, []any{}))
 			default:
 				t.Errorf("想定しない path %s", r.URL.Path)
 			}
 		})
-		api := ghAPI(srv.Client(), srv.URL+"/", "o/r", "tok")
+		api := ghAPI(srv.Client(), srv.URL+"/", srv.URL+"/graphql", "o/r", "tok")
 		got, _, err := api.list(context.Background(), prQuery)
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 		created, err := api.created(context.Background(), 42)
 		require.NoError(t, err)
 		assert.True(t, t0.Equal(created))
+		jobs, total, err := api.jobs(context.Background(), 42, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []runJob{{Name: "j"}}, jobs)
+		assert.Equal(t, 1, total)
+		pull, err := api.pull(context.Background(), 7)
+		require.NoError(t, err)
+		assert.Equal(t, pullState{headSHA: "head", base: prTarget, changes: []baseChange{}}, pull)
 	})
 }
 
@@ -210,6 +219,21 @@ func Test_ghRunsPage(t *testing.T) {
 		assert.Equal(t, want, got[0])
 	})
 
+	t.Run("応答の字面から、head のリポジトリ・URL・題を読む", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 1, "workflow_runs": [{"id": 1, "path": "p", "event": "pull_request", "head_sha": "h", "head_branch": "feature/x", "run_attempt": 1,
+			"status": "completed", "conclusion": "success", "created_at": "2026-01-01T00:00:00Z", "html_url": "https://example.com/runs/1",
+			"head_repository": {"id": 100}, "display_title": "pr=7 base=release/v0.2.0 action=opened"}]}`
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		got, _, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL, "tok", prQuery, 1)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, int64(100), got[0].HeadRepository.ID)
+		assert.Equal(t, "feature/x", got[0].HeadBranch)
+		assert.Equal(t, "https://example.com/runs/1", got[0].HTMLURL)
+		assert.Equal(t, titleOf(7, prTarget), got[0].DisplayTitle)
+	})
+
 	for name, body := range map[string]string{
 		"本文が JSON でなければ errRunsAPI":      `{`,
 		"workflow_runs が無ければ errRunsAPI": `{"total_count": 0}`,
@@ -237,14 +261,14 @@ func Test_ghRunsPage_headBranch(t *testing.T) {
 		assert.Len(t, got, 1)
 	})
 
-	t.Run("pull_requests の宛先を読む", func(t *testing.T) {
+	t.Run("題を読む", func(t *testing.T) {
 		t.Parallel()
-		body := `{"total_count": 1, "workflow_runs": [{"id": 1, "path": "p", "event": "pull_request", "head_sha": "h", "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": "2026-01-01T00:00:00Z", "pull_requests": [{"number": 7, "base": {"ref": "release/v0.2.0"}}]}]}`
+		body := `{"total_count": 1, "workflow_runs": [{"id": 1, "path": "p", "event": "pull_request", "head_sha": "h", "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": "2026-01-01T00:00:00Z", "display_title": "pr=7 base=release/v0.2.0 action=opened"}]}`
 		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
 		got, _, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL, "tok", prQuery, 1)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		assert.Equal(t, pullsTo("release/v0.2.0"), got[0].PullRequests)
+		assert.Equal(t, titleOf(7, prTarget), got[0].DisplayTitle)
 	})
 
 	t.Run("ブランチで照らす問い合わせでは head_branch が無ければ errRunsAPI", func(t *testing.T) {
@@ -262,15 +286,6 @@ func Test_checkRun(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, checkRun(done(1, wfA, "success"), true))
 		require.NoError(t, checkRun(running(1, wfA), true))
-	})
-
-	t.Run("pull_requests が無くても、base.ref が空でも通す（宛先の曖昧は鮮度で絞った後に latestRuns が扱う）", func(t *testing.T) {
-		t.Parallel()
-		r := done(1, wfA, "success")
-		r.PullRequests = nil
-		require.NoError(t, checkRun(r, false))
-		r.PullRequests = pullsTo(prTarget, "")
-		require.NoError(t, checkRun(r, false))
 	})
 
 	t.Run("ブランチで照らさなければ head_branch は無くてよい", func(t *testing.T) {
@@ -348,6 +363,8 @@ func Test_ghGet(t *testing.T) {
 		"429 で残りが0なら errRateLimited":            {http.StatusTooManyRequests, map[string]string{"X-RateLimit-Remaining": "0"}, errRateLimited},
 		"403 で待ちを決められなければ errRunsAPI":           {http.StatusForbidden, nil, errRunsAPI},
 		"500 は errRunsAPI":                      {http.StatusInternalServerError, nil, errRunsAPI},
+		"500 は一時的な失敗":                           {http.StatusInternalServerError, nil, errTransient},
+		"待ちの分からない 429 は一時的な失敗":                  {http.StatusTooManyRequests, nil, errTransient},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -379,6 +396,69 @@ func Test_ghGet(t *testing.T) {
 		t.Parallel()
 		_, _, err := ghGet(context.Background(), http.DefaultClient, "://bad", "tok")
 		require.ErrorIs(t, err, errRunsAPI)
+	})
+}
+
+func Test_ghGet_transient(t *testing.T) {
+	t.Parallel()
+
+	for name, code := range map[string]int{"404": http.StatusNotFound, "待ちの分からない 403": http.StatusForbidden, "422": http.StatusUnprocessableEntity} {
+		t.Run(name+" は一時的な失敗にしない", func(t *testing.T) {
+			t.Parallel()
+			srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
+			_, _, err := ghGet(context.Background(), srv.Client(), srv.URL, "tok")
+			require.ErrorIs(t, err, errRunsAPI)
+			assert.NotErrorIs(t, err, errTransient)
+		})
+	}
+
+	t.Run("届かなければ一時的な失敗", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.NotFoundHandler())
+		srv.Close()
+		_, _, err := ghGet(context.Background(), srv.Client(), srv.URL, "tok")
+		require.ErrorIs(t, err, errTransient)
+	})
+
+	t.Run("本文が途中で切れれば一時的な失敗", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "10")
+			_, _ = w.Write([]byte("{"))
+		})
+		_, _, err := ghGet(context.Background(), srv.Client(), srv.URL, "tok")
+		require.ErrorIs(t, err, errTransient)
+		require.ErrorIs(t, err, errRunsAPI)
+	})
+}
+
+func Test_transient(t *testing.T) {
+	t.Parallel()
+
+	t.Run("元の誤りの文のまま、元の誤りとしても errTransient としても読める", func(t *testing.T) {
+		t.Parallel()
+		err := transient(errRunsAPI)
+		assert.Equal(t, errRunsAPI.Error(), err.Error())
+		require.ErrorIs(t, err, errRunsAPI)
+		require.ErrorIs(t, err, errTransient)
+	})
+}
+
+func Test_transientError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("元の誤りの文を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, errRunsAPI.Error(), transientError{err: errRunsAPI}.Error())
+	})
+}
+
+func Test_transientError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("errTransient と元の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []error{errTransient, errRunsAPI}, transientError{err: errRunsAPI}.Unwrap())
 	})
 }
 
@@ -447,16 +527,28 @@ func Test_appendUnseen(t *testing.T) {
 	})
 }
 
-func Test_wfRun_pulls(t *testing.T) {
+func Test_ghSend(t *testing.T) {
 	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, "Bearer tok", r.Header.Get("Authorization"))
+		w.Header().Set("X-RateLimit-Remaining", "12")
+		_, _ = w.Write([]byte(r.Method + " " + string(body)))
+	}))
+	t.Cleanup(srv.Close)
 
-	t.Run("pull_requests が無ければ空", func(t *testing.T) {
+	t.Run("method と payload を送り、本文と rate limit の残りを返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, wfRun{}.pulls())
+		got, rate, err := ghSend(context.Background(), srv.Client(), http.MethodPost, srv.URL, "tok", []byte(`{"a":1}`))
+		require.NoError(t, err)
+		assert.Equal(t, `POST {"a":1}`, string(got))
+		assert.Equal(t, 12, rate.remaining)
 	})
-
-	t.Run("pull_requests の並びを返す", func(t *testing.T) {
+	t.Run("payload が無ければ本文を送らない", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, *pullsTo(prTarget, "hotfix/x"), wfRun{PullRequests: pullsTo(prTarget, "hotfix/x")}.pulls())
+		got, _, err := ghSend(context.Background(), srv.Client(), http.MethodGet, srv.URL, "tok", nil)
+		require.NoError(t, err)
+		assert.Equal(t, "GET ", string(got))
 	})
 }

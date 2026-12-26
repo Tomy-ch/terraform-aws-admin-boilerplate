@@ -8,7 +8,7 @@
 //  2. コメント投稿ステップの if: が打ち切りに到達すること
 //     **Actions は status 関数を含まない if: に暗黙の success() を前置します。** そのため打ち切られた
 //     job はコメントステップを skip する一方、Fail ステップは赤くします。理由の読めない赤は、
-//     どちらの半分より悪い状態です。
+//     どちらの半分より悪い状態です。ほかの job を待つ job がコメントするなら、その job の if: も同じです。
 //
 //  3. コメント投稿ステップの title: が打ち切り時の見出しを持つこと
 //     tee で書きかけのファイルが残ると、コメント投稿は本文の有無では打ち切りを判別できません。
@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"scripts/lib/lintreport"
 	"scripts/lib/workflow"
@@ -209,6 +211,7 @@ func scanWorkflow(file, source string) cutOffScan {
 
 	var findings []lintreport.Finding
 	jobs, steps := 0, 0
+	nodes := jobNodes(source)
 
 	for _, job := range split.Jobs {
 		if !callsReusableWorkflow(job) {
@@ -221,16 +224,47 @@ func scanWorkflow(file, source string) cutOffScan {
 			}
 		}
 
+		comments := false
 		for _, step := range workflow.SplitSteps(job) {
 			if !callsCommentAction(step) {
 				continue
 			}
 			steps++
 			findings = append(findings, checkCommentStep(file, job.ID, step)...)
+			comments = true
+		}
+		if comments {
+			findings = append(findings, checkCommentJob(file, job, nodes)...)
 		}
 	}
 
 	return cutOffScan{found: true, findings: findings, checkedJobs: jobs, checkedSteps: steps}
+}
+
+// jobNodes は、workflow source の jobs: の mapping を返します。YAML として読めなければ nil で、その所見は [judgeFindings] が出す。
+func jobNodes(source string) *yaml.Node {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(source), &doc); err != nil || len(doc.Content) == 0 {
+		return nil
+	}
+	return mapValue(doc.Content[0], "jobs")
+}
+
+// checkCommentJob は、コメント投稿ステップを持つ job がほかの job を待つなら、待つ job が落ちたか打ち切られた後にも走ることを
+// 検査します。
+func checkCommentJob(file string, job workflow.Job, jobs *yaml.Node) []lintreport.Finding {
+	node := mapValue(jobs, job.ID)
+	if mapValue(node, "needs") == nil || reachesCancelled.MatchString(scalar(node, "if")) {
+		return nil
+	}
+	line := job.Number
+	if cond := mapValue(node, "if"); cond != nil {
+		line = cond.Line
+	}
+	return []lintreport.Finding{{
+		File: file, Line: line,
+		Message: fmt.Sprintf("job `%s` は %s を使い、ほかの job を待つのに、job の if: が打ち切りに到達しません（always() / cancelled() が要ります。待つ job が落ちると、コメントごと skip されます）", job.ID, commentAction),
+	}}
 }
 
 func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Finding {

@@ -2,21 +2,23 @@ package main
 
 import (
 	"context"
+	"io"
 	"os/exec"
 
 	"scripts/lib/gitrev"
 )
 
-// toolFunc は、ディレクトリ dir で段 step の道具を起動するコマンドを作ります。rev は範囲の段だけが使う、
-// resolveFrom が解決した完全な sha です。テストは差し替えます。
+// toolFunc は、ディレクトリ dir で段 step の道具を起動するコマンドを作ります。rev は、範囲・線・push の段が使う、
+// commit へ解決した完全な sha です。テストは差し替えます。
 type toolFunc func(dir string, env []string, step, rev string) *exec.Cmd
 
-// runner は、走査器と git の起動、子プロセスへ渡す env の元、リポジトリ直下です。
+// runner は、走査器と git の起動、子プロセスへ渡す env の元、リポジトリ直下、標準入力（push-refs だけが読む。nil は入力なし）です。
 type runner struct {
 	tool    toolFunc
 	git     toolFunc
 	environ []string
 	root    string
+	stdin   io.Reader
 }
 
 const (
@@ -25,6 +27,7 @@ const (
 	stepNumstatHead  = "git-numstat-head"
 	stepNumstatLine  = "git-numstat-line"
 	stepLsFiles      = "git-ls-files"
+	stepUnscanned    = "git-unscanned-count"
 	stepInit         = "git-init"
 	stepCommitBase   = "git-commit-base"
 	stepAddCanary    = "git-add-canary"
@@ -73,7 +76,6 @@ const (
 	trufflehogLineExclude    = "tmp/secret-scan/trufflehog-line/exclude-paths.txt"
 )
 
-// git の引数です。gitNoHooks は hook を起動させません。
 const (
 	gitNoHooks      = "core.hooksPath=/dev/null"
 	gitNoMerges     = "--no-merges"
@@ -82,7 +84,6 @@ const (
 	gitNumstat      = "--numstat"
 )
 
-// gitleaks の引数です。
 const (
 	gitleaksRedact         = "--redact"
 	gitleaksNoBanner       = "--no-banner"
@@ -93,7 +94,6 @@ const (
 	gitleaksReportPath     = "--report-path"
 )
 
-// trufflehog の引数です。
 const (
 	trufflehogRepoURL          = "file://."
 	trufflehogBranch           = "--branch"
@@ -107,7 +107,6 @@ const (
 	trufflehogJSON             = "--json"
 )
 
-// trivy の引数です。
 const (
 	trivyScanners         = "--scanners"
 	trivyExitCode         = "--exit-code"
@@ -116,8 +115,8 @@ const (
 	trivyIgnoreFile       = "--ignorefile"
 )
 
-// command は toolFunc の実物です。引数は段ごとに固定で、範囲と線の段だけが rev を置きます。rev が完全な sha の形で
-// なければ、範囲と線の段は道具を起動せずに落ちます。知らない段も同じです。
+// command は toolFunc の実物です。引数は段ごとに固定で、範囲と線と push の段だけが rev を置きます。rev が完全な sha の形で
+// なければ、これらの段は道具を起動せずに落ちます。知らない段も同じです。
 //
 // gitleaks の設定と抑止は明示で渡します。省くと gitleaks は環境変数 GITLEAKS_CONFIG と走査先の .gitleaks.toml を
 // 探し、本走査の設定が環境で黙って差し替わります。`--ignore-gitleaks-allow` と trufflehog の `--no-ignore-tag` は、
@@ -128,7 +127,8 @@ func command(dir string, env []string, step, rev string) *exec.Cmd {
 	ctx := context.Background()
 	var cmd *exec.Cmd
 	ranged := step == stepNumstatRange || step == stepGitleaksRange || step == stepTrufflehogRange || step == stepTrufflehogRangeJSON ||
-		step == stepNumstatLine || step == stepGitleaksLine || step == stepTrufflehogLine || step == stepTrufflehogLineJSON
+		step == stepNumstatLine || step == stepGitleaksLine || step == stepTrufflehogLine || step == stepTrufflehogLineJSON ||
+		step == stepUnscanned
 	if ranged && !gitrev.IsHash(rev) {
 		step = ""
 	}
@@ -145,6 +145,9 @@ func command(dir string, env []string, step, rev string) *exec.Cmd {
 		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "log", gitNoMerges, "-M", gitNoDeletes, gitCommitFormat, gitNumstat, "-z", rev)
 	case stepLsFiles:
 		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "-c", "core.quotepath=false", "ls-files", "-z", "-co", "--exclude-standard")
+	case stepUnscanned:
+		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "rev-list", "--count", rev, "--not", "HEAD", "--remotes=origin")
 	case stepInit:
 		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "init", "-q")
 	case stepCommitBase:

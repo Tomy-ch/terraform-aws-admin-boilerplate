@@ -1,8 +1,9 @@
-// Package closedloop は、エージェントの作業の窓を、その worktree の tmp/closed-loop/ に打刻します（ADR-0703 決定3-8）。
+// Package closedloop は、エージェントの作業の窓を、clone に1つの置き場（git の共通ディレクトリの下の closed-loop/）に
+// 打刻します（ADR-0703 決定3-8）。
 //
-// 窓の境界は hook の事象から決めます。手動の圧縮と clear だけが窓を切り替え、自動の圧縮と resume は同じ窓を続け、
-// SessionEnd が閉じます。子の session（subagent、エージェントが起動した別の CLI）は窓に触れません。送出を始めた窓は
-// 送出が凍結し、resume でも開き直さず新しい窓を開きます。
+// 窓の境界は hook の事象から決めます。手動の圧縮と clear は窓を切り替え、自動の圧縮は同じ窓を続け、SessionEnd が閉じます。
+// 閉じた窓は開き直しません。閉じた後の resume は新しい窓を開き、開いたままの窓の resume はその窓を続けます。子の session
+// （subagent、エージェントが起動した別の CLI）は窓に触れません。打刻は、それを動かした session の開いた窓へ入ります。
 package closedloop
 
 import (
@@ -19,11 +20,12 @@ import (
 	"strings"
 	"time"
 
+	"scripts/lib/workdir"
 	"scripts/lib/xerrors"
 )
 
-// Dir は、リポジトリ直下から見た打刻の置き場。
-const Dir = "tmp/closed-loop"
+// Dir は、git の共通ディレクトリから見た打刻の置き場。
+const Dir = "closed-loop"
 
 // 事象の種類（hook の名前）。
 const (
@@ -31,9 +33,6 @@ const (
 	EventPreCompact   = "pre-compact"
 	EventSessionEnd   = "session-end"
 )
-
-// frozenFile は、送出が窓を凍結した印。在れば、その窓を開き直さず打刻もしない。
-const frozenFile = "frozen"
 
 // Agents は、窓を開けるエージェントの閉じた一覧。
 var Agents = []string{"claude", "codex"}
@@ -45,10 +44,10 @@ var (
 	ErrMark = xerrors.New("段の名前が一覧にありません")
 	// ErrNoWindow は、打刻する開いた窓が無いことを表します。
 	ErrNoWindow = xerrors.New("開いている窓がありません")
-	// ErrOpen は、凍結しようとした窓がまだ開いているか、読んだ時点から開き直されたことを表します。
-	ErrOpen = xerrors.New("窓が開いているか、読んだ時点から開き直されました")
 	// ErrStore は、置き場を読み書きできないことを表します。
 	ErrStore = xerrors.New("打刻の置き場を読み書きできません")
+	// errUnwritable は、置き場に書く権限が無いことを表します。ErrStore でもある。
+	errUnwritable = xerrors.Wrap(ErrStore, "書く権限がありません")
 	// ErrBusy は、置き場のロックを時間内に取れないことを表します。
 	ErrBusy = xerrors.New("打刻の置き場のロックを取れません")
 
@@ -76,13 +75,11 @@ type Window struct {
 	Transcript string `json:"transcript"`
 	Opened     int64  `json:"openedMs"`
 	Closed     int64  `json:"closedMs"`
-	// Resumes は、閉じた窓を resume で開き直した回数。開き直すたびに増えるので、読んだ時点の窓との同一性を表す。
-	Resumes int                `json:"resumes,omitempty"`
-	Frozen  bool               `json:"-"`
-	Marks   map[string][]int64 `json:"-"`
+	// Marks は、段の名前ごとの時刻。早い順。
+	Marks map[string][]int64 `json:"-"`
 }
 
-// Store は、1つの worktree の打刻の置き場です。Now と Rand はテストが差し替えます。
+// Store は、clone に1つの打刻の置き場です。Repo は設定と一時置きを持つ checkout の直下。Now と Rand はテストが差し替えます。
 type Store struct {
 	Repo string
 	Root string
@@ -93,9 +90,9 @@ type Store struct {
 	LockWait time.Duration
 }
 
-// NewStore は、リポジトリ直下 repo の置き場を返します。
-func NewStore(repo string) Store {
-	return Store{Repo: repo, Root: filepath.Join(repo, Dir), Now: time.Now, Rand: rand.Reader}
+// NewStore は、checkout の直下 repo と git の共通ディレクトリ common の置き場を返します。
+func NewStore(repo, common string) Store {
+	return Store{Repo: repo, Root: filepath.Join(common, Dir), Now: time.Now, Rand: rand.Reader}
 }
 
 // OnEvent は、hook の事象を窓へ反映します。child が真なら（子の session）何もしません（決定5）。切り替えでは、閉じる窓の
@@ -113,6 +110,11 @@ func (s Store) OnEvent(ev Event, child bool) error {
 	}
 	defer release()
 	now := s.Now().UTC()
+	// 移す打刻は時刻で窓に当たるので、窓を先に変えてよい。一時置きが遅くても、窓の開閉は済む。
+	return xerrors.Join(s.apply(ev, now), s.collect())
+}
+
+func (s Store) apply(ev Event, now time.Time) error {
 	switch ev.Kind {
 	case EventSessionStart:
 		return s.onStart(ev, now)
@@ -143,17 +145,10 @@ func (s Store) onStart(ev Event, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if !ok || w.Frozen {
+		if !ok || w.Closed != 0 {
 			return s.open(ev, now)
 		}
-		if w.Closed != 0 {
-			w.Closed = 0
-			w.Resumes++
-		}
-		if err := s.writeMeta(w); err != nil {
-			return err
-		}
-		return s.writePointer("current", w.ID)
+		return nil
 	default:
 		return xerrors.Wrapf(ErrEvent, "session-start の source=%q", ev.Source)
 	}
@@ -166,9 +161,9 @@ func (s Store) switchWindow(ev Event, now time.Time) error {
 	return s.open(ev, now)
 }
 
-// Mark は、いまの窓へ段の名前 name の時刻を足します。name は設定の段の名前の一覧にあること（決定7・9）。いまの窓が
-// 閉じているか凍結されていれば ErrNoWindow です。
-func (s Store) Mark(name string) error {
+// Mark は、session の開いた窓へ段の名前 name の時刻を足します。name は設定の段の名前の一覧にあること（決定7・9）。session に
+// 開いた窓が無ければ ErrNoWindow です。置き場に書けない環境では、この checkout に一時的に置きます（決定8）。
+func (s Store) Mark(session, name string) error {
 	cfg, err := LoadConfig(s.Repo)
 	if err != nil {
 		return err
@@ -176,56 +171,54 @@ func (s Store) Mark(name string) error {
 	if !slices.Contains(cfg.Marks, name) {
 		return xerrors.Wrapf(ErrMark, "%q", name)
 	}
+	if !sessionID.MatchString(session) {
+		return ErrNoWindow
+	}
 	release, err := s.lock()
+	if xerrors.Is(err, errUnwritable) {
+		// 書けなくても読めるので、窓の無い session の打刻は置かない。
+		w, err := s.openWindow(session)
+		if err != nil {
+			return err
+		}
+		return s.stage(w, name, s.Now())
+	}
 	if err != nil {
 		return err
 	}
 	defer release()
-	id, ok, err := s.readPointer("current")
+	w, err := s.openWindow(session)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return ErrNoWindow
-	}
-	w, err := s.readWindow(id)
+	return s.appendMarks(w.ID, markLine(name, s.Now().UnixMilli()))
+}
+
+// openWindow は、session の開いた窓を返します。無ければ ErrNoWindow です。
+func (s Store) openWindow(session string) (Window, error) {
+	w, ok, err := s.sessionWindow(session)
 	if err != nil {
-		return err
+		return Window{}, err
 	}
-	if w.Closed != 0 || w.Frozen {
-		return ErrNoWindow
+	if !ok || w.Closed != 0 {
+		return Window{}, ErrNoWindow
 	}
+	return w, nil
+}
+
+func markLine(name string, ms int64) string { return name + " " + strconv.FormatInt(ms, 10) + "\n" }
+
+func (s Store) appendMarks(id, lines string) error {
 	path := filepath.Join(s.Root, "windows", id, "marks")
 	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return xerrors.Wrap(ErrStore, "打刻のファイルを開けません")
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := f.WriteString(name + " " + strconv.FormatInt(s.Now().UnixMilli(), 10) + "\n"); err != nil {
+	if _, err := f.WriteString(lines); err != nil {
 		return xerrors.Wrap(ErrStore, "打刻を書けません")
 	}
 	return nil
-}
-
-// Freeze は、送ると決めた閉じた窓 read を凍結します。いまの窓が開いているか、read を読んだ後に開き直された（閉じた
-// 時刻か開き直した回数が違う）なら、凍結せずに ErrOpen です。凍結した窓は resume でも開き直さず、打刻も受けません。
-func (s Store) Freeze(read Window) error {
-	release, err := s.lock()
-	if err != nil {
-		return err
-	}
-	defer release()
-	w, err := s.readWindow(read.ID)
-	if err != nil {
-		return err
-	}
-	if w.Closed == 0 || w.Closed != read.Closed || w.Resumes != read.Resumes {
-		return ErrOpen
-	}
-	if w.Frozen {
-		return nil
-	}
-	return WriteFile(filepath.Join(s.Root, "windows", w.ID, frozenFile), nil)
 }
 
 // Windows は、置き場のすべての窓を識別子の順に返します。置き場が無ければ空です。
@@ -263,36 +256,39 @@ func (s Store) open(ev Event, now time.Time) error {
 		ID:    "w" + now.Format("20060102T150405Z") + "-" + hex.EncodeToString(b),
 		Agent: ev.Agent, SessionID: ev.SessionID, Transcript: ev.Transcript, Opened: now.UnixMilli(),
 	}
-	if err := os.MkdirAll(filepath.Join(s.Root, "windows", w.ID), 0o700); err != nil {
-		return xerrors.Wrap(ErrStore, "窓の置き場を作れません")
-	}
-	if err := s.writeMeta(w); err != nil {
+	if err := s.create(w); err != nil {
 		return err
 	}
-	if err := s.writePointer(filepath.Join("sessions", ev.SessionID), w.ID); err != nil {
-		return err
-	}
-	return s.writePointer("current", w.ID)
+	return s.writePointer(filepath.Join("sessions", ev.SessionID), w.ID)
 }
 
-// closeSession は、session の開いた窓を now で閉じ、いまの窓がそれなら外します。
+// create は、meta を書き終えた窓を windows/ に置きます。Windows はロックを取らずに読むので、meta の無い窓を見せない。
+func (s Store) create(w Window) error {
+	if err := os.MkdirAll(filepath.Join(s.Root, "windows"), 0o700); err != nil {
+		return xerrors.Wrap(ErrStore, "窓の置き場を作れません")
+	}
+	tmp, cleanup, err := workdir.Temp(s.Root, ".window-*")
+	if err != nil {
+		return xerrors.Wrap(ErrStore, "窓の置き場を作れません")
+	}
+	defer cleanup()
+	if err := writeMeta(tmp, w); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(s.Root, "windows", w.ID)); err != nil {
+		return xerrors.Wrap(ErrStore, "窓を置けません")
+	}
+	return nil
+}
+
+// closeSession は、session の開いた窓を now で閉じます。
 func (s Store) closeSession(session string, now time.Time) error {
 	w, ok, err := s.sessionWindow(session)
 	if err != nil || !ok || w.Closed != 0 {
 		return err
 	}
 	w.Closed = now.UnixMilli()
-	if err := s.writeMeta(w); err != nil {
-		return err
-	}
-	cur, ok, err := s.readPointer("current")
-	if err != nil || !ok || cur != w.ID {
-		return err
-	}
-	if err := os.Remove(filepath.Join(s.Root, "current")); err != nil {
-		return xerrors.Wrap(ErrStore, "いまの窓を外せません")
-	}
-	return nil
+	return writeMeta(filepath.Join(s.Root, "windows", w.ID), w)
 }
 
 func (s Store) sessionWindow(session string) (Window, bool, error) {
@@ -317,11 +313,6 @@ func (s Store) readWindow(id string) (Window, error) {
 	if err := json.Unmarshal(data, &w); err != nil || w.ID != id {
 		return Window{}, xerrors.Wrapf(ErrStore, "%s の meta を解釈できません", id)
 	}
-	if _, err := os.Stat(filepath.Join(dir, frozenFile)); err == nil {
-		w.Frozen = true
-	} else if !os.IsNotExist(err) {
-		return Window{}, xerrors.Wrapf(ErrStore, "%s の凍結の印を読めません", id)
-	}
 	w.Marks, err = readMarks(filepath.Join(dir, "marks"))
 	if err != nil {
 		return Window{}, xerrors.Wrapf(err, "%s", id)
@@ -329,18 +320,23 @@ func (s Store) readWindow(id string) (Window, error) {
 	return w, nil
 }
 
-// readMarks は打刻のファイルを読みます。解釈できない行は、中身を出さずに行の番号で誤りにします。
 func readMarks(path string) (map[string][]int64, error) {
-	marks := map[string][]int64{}
 	f, err := os.Open(filepath.Clean(path))
 	if os.IsNotExist(err) {
-		return marks, nil
+		return map[string][]int64{}, nil
 	}
 	if err != nil {
 		return nil, xerrors.Wrap(ErrStore, "打刻を読めません")
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
+	return parseMarks(f)
+}
+
+// parseMarks は打刻の行を読み、段ごとに早い順に並べます。一時置きから移した行は、後から打った行より後ろに在りうる。
+// 解釈できない行は、中身を出さずに行の番号で誤りにします。
+func parseMarks(r io.Reader) (map[string][]int64, error) {
+	marks := map[string][]int64{}
+	sc := bufio.NewScanner(r)
 	for n := 1; sc.Scan(); n++ {
 		name, at, ok := strings.Cut(sc.Text(), " ")
 		v, err := strconv.ParseInt(at, 10, 64)
@@ -352,15 +348,18 @@ func readMarks(path string) (map[string][]int64, error) {
 	if sc.Err() != nil {
 		return nil, xerrors.Wrap(ErrStore, "打刻を読み切れません")
 	}
+	for _, at := range marks {
+		slices.Sort(at)
+	}
 	return marks, nil
 }
 
-func (s Store) writeMeta(w Window) error {
+func writeMeta(dir string, w Window) error {
 	data, err := json.Marshal(w)
 	if err != nil {
 		return xerrors.Wrap(ErrStore, "meta を組めません")
 	}
-	return WriteFile(filepath.Join(s.Root, "windows", w.ID, "meta.json"), data)
+	return WriteFile(filepath.Join(dir, "meta.json"), data)
 }
 
 func (s Store) readPointer(rel string) (string, bool, error) {
