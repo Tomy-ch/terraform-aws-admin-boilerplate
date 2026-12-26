@@ -280,7 +280,7 @@ head を返すとき、統括から merge の知らせを受けたとき、担�
 worktree で続けると統括が述べたときだけである。畳むときは、統括の指示で始める。worktree を外すのも、`local.md` *作業場所* がそう述べるときに
 branch を消すのも、統括である。worker は、自分が中にいる worktree を外せない。
 
-1. `tmp/` の中で残す価値のある記録を、誰が書いたものでも（計画、レビューの記録、Codex の出力）を、本体の checkout の
+1. `tmp/` の中で残す価値のある記録（計画、レビューの記録、Codex の出力）を、誰が書いたものでも、本体の checkout の
    `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す。bin とビルドの成果物は写さない。
    写したファイルとディレクトリごとに `diff -r <source> <copy>` で、欠けと違いが無いことを確かめる。
 2. 外してよいことを確かめる: PR が MERGED、origin に無い commit が0、未 commit の変更が0。
