@@ -30,8 +30,7 @@ Codex CLI だけに当たる実行の詳細を置く。リポジトリの規約�
 
 ## 検査
 
-- 全体の lint と test を手元で回さない。変更したところに対応する検査だけを手元で走らせ、全体は
-  Pull Request の CI で判定する。
+- 検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。全体は Pull Request の CI が判定する。
 - push の前に `make secret-scan trufflehog-scan RUNNER_MODE=host` を走らせる。
 
 ## 秘密

@@ -124,10 +124,9 @@ Pins every `FROM` / compose `image:` from the lockfile (aged images gain / refre
 
 ```sh
 make ai-pin-images-check     # FROM + compose image: match lockfile (network-free)
-make ai-docker-lint          # hadolint over docker/*/Dockerfile
 ```
 
-Report OK / FAIL per command. Do NOT auto-roll-back on failure — the user decides.
+Report OK / FAIL. `docker-lint` is left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally); report it as 「CI で確かめる」, or as not applicable when CI does not select it for the changed files. Do NOT auto-roll-back on failure — the user decides.
 
 ### 6. Final Report
 
@@ -152,7 +151,7 @@ Confirm before reporting completion:
 - [ ] `make pin-images-resolve PIN_IMAGES_MIN_AGE_DAYS=<N>` run; rule 2 held images noted with reason; any rule 3 hard failure surfaced (image + adoptable date) and NOT forced through
 - [ ] Rule 3 refusal triaged via `/supply-chain-triage` only if the user wants to decide now instead of waiting (rule 2 holds left untriaged by design); any `days=0` bootstrap preceded by that evidence, never taken on urgency alone
 - [ ] `make ai-pin-images-apply` run (no `未登録` error; every `FROM` / compose `image:` registered in the lockfile)
-- [ ] `make ai-pin-images-check` + `make ai-docker-lint` run and reported
+- [ ] `make ai-pin-images-check` run and reported; `docker-lint` reported as 「CI で確かめる」 or as not applicable
 - [ ] No `FROM` / compose `image:` **tag** changed (digest-only); every managed `FROM` / compose `image:` is digest-pinned (no tag-only) and registered in the lockfile
 - [ ] Rule 2 held images listed for later re-run once aged
 - [ ] No commit / stage / push performed

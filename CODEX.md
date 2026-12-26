@@ -28,8 +28,7 @@ conventions; this document only supplements them and does not override them. Whe
 
 ## Checks
 
-- Do not run the whole lint and test suite locally. Run locally only the checks that correspond to what you changed, and
-  let the Pull Request CI judge the whole.
+- *Commands to use* in `AGENTS.md` decides whether to run a check locally. The Pull Request CI judges the whole.
 - Before pushing, run `make secret-scan trufflehog-scan RUNNER_MODE=host`.
 
 ## Secrets

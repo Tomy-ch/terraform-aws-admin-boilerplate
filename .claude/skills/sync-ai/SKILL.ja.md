@@ -60,7 +60,7 @@ Codex の仕組みを Claude の書き方にもしない。
 - 受け取る側が守る規約（言語、frontmatter のキー、ファイルの配置）を契約に書く。Codex のスキルは
   `SKILL.md`（`name` と `description` の frontmatter）と `agents/openai.yaml` の対である。
 - 訳は移植の単位に含める。受け取る側は、書いた正本（英語）から日本語の訳 `SKILL.ja.md`（`references/`・
-  `prompts/` の Markdown も）を同じ回で起こし、`make doc-pair-lint` を通す。訳の形（先頭の注記、frontmatter
+  `prompts/` の Markdown も）を同じ回で起こし、`make doc-pair-lint` が CI で見る形にする。訳の形（先頭の注記、frontmatter
   を持たない）は `.claude/skills/canonicalize-doc/SKILL.md` が持つ。契約にはそのパスを書き、規則を写さない。
 - 役（`.codex/agents/<name>.toml`）は `name`・`description`・`developer_instructions` を持つ。
 - 移す元が差分で済む回（既に揃っていた単位の更新）は、その差分と移す元の全文の両方を渡す ——
@@ -110,7 +110,7 @@ exit 6 のとき、`scripts/agent/sync-ai/` は対象の外の変更を戻さな
 commit もしない。
 
 - 移す元の振る舞いが保たれ、受け取る側が自分の環境に在る仕組みだけを使っているか。
-- `make ai-skill-lint` が通るか。
+- `skill-lint` と `doc-pair-lint` は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。「CI で確かめる」と報告する。
 - 受け取り手が逆方向の同期を求めても、**この回では始めない。** ユーザーに確かめる —— 自分から
   始めた往復は、内側からはループの最初の1回と見分けがつかない。
 
