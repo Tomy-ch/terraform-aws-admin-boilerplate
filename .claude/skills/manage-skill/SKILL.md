@@ -244,13 +244,13 @@ judgment matches real use.
   `description`.
 - The `description` passes the §2 admission criterion — no line that does not help the invocation decision, no
   claim the body does not support, and no fact removed that the body does not hold.
-- **The §4 sweep is accounted for** — `skill-lint` and `adr-lint` are read as passed in CI, or reported as 「CI で確かめる」.
+- **The §4 sweep is accounted for** — reported the CI results of `skill-lint` and `adr-lint`, or wrote 「CI で確かめる」 where a result is pending.
 - No eval artifacts are committed (the workspace is under the gitignored `tmp/`).
 - No protected path was touched. The change is limited to `.claude/skills/**`.
 - You ran it once on a real problem whose answer you did not know, and fixed every place where the contract had
   no field and every field you could not fill.
 - The user has reviewed the output and is satisfied (the official loop).
-- `make ai-md-lint` narrowed with `MD_GLOBS` to the files you wrote, run once at the end, returned exit code 0.
+- Ran `make ai-md-lint` once at the end with `MD_GLOBS` limited to the written files and recorded its exit code. Report fixes made after that run as 「CI で確かめる」.
 - For every `SKILL.md`, `references/`, and `prompts/` file (those that are paired) whose translation §3 requires
   syncing, you synced the translation with `/canonicalize-doc`, and `doc-pair-lint` is reported the same way as the §4 sweep.
 - If a skill or role you newly added or changed in content is not Claude-only, you invoked `/sync-ai` after

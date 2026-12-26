@@ -98,8 +98,10 @@ design decision, and constraint 2 of `AGENTS.md` requires a human gate for it.
 
 ### 5. Verify
 
-Run the scanner the advisory came from, once, and confirm that it **no longer reports** the CVE. Neither scanner is a required
-check, so a green CI does not show this.
+Run one scanner, once, and confirm that it **no longer reports** the advisory: `govulncheck` when the advisory came from it, and
+`trivy-fs` for every other source. Both can exit 0 with findings, so look for the advisory ID or its CVE number in the output. Neither is a required
+check, so a green CI does not show this. If the scanner did not report the ID before the bump either, its silence proves nothing:
+report 「修正は未確認」.
 
 ```sh
 make trivy-fs       # govulncheck が出した勧告なら make govulncheck
@@ -132,7 +134,7 @@ the date its window opens, and, if you dragged in a parent, the reason. **Do not
 - [ ] Bumped **only what is named** (did not mix in `go get -u ./...`)
 - [ ] Confirmed bumps that cross a major version or drag in a parent with the user
 - [ ] Ran `make ai-go-cooldown-gate`, and returned the decision to the user if it caught something
-- [ ] Ran the scanner the advisory came from, reported its output as is, and confirmed that it no longer reports the CVE
+- [ ] Ran one scanner, reported its output as is, and confirmed that it no longer reports the advisory ID, or reported 「修正は未確認」
 - [ ] Reported `go-tidy-check` / `go-test` / `go-lint` as 「CI で確かめる」
 - [ ] If a suppression was added, wrote the reason, the impact and the condition for withdrawal
 - [ ] Did not commit / push

@@ -265,7 +265,7 @@ Run in order.
 
 1. `make ai-go-fmt` — formats the new test file. If files outside the target get formatted, present that diff
    to the user.
-2. Run only the generated tests: `go -C scripts test ./<package> -run '^(<generated TestXxx>|…)$'`. The next step needs them
+2. Run only the generated tests: `GOWORK=off go -C scripts test ./<package> -run '^(<generated TestXxx>|…)$'`. The next step needs them
    to pass first.
 3. **Confirm the degenerate-input cases by perturbation.** This is the costliest defect in this repository, so
    once you write a "case that asserts an error", **temporarily remove the guard on the subject side, confirm that the case

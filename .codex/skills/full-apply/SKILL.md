@@ -162,7 +162,7 @@ When in doubt, defer. Deferral is not a demerit; leaving a reason is the value.
 For Go changes, format with `make ai-go-fmt`. Once per directory, run the tests of the Go packages you fixed:
 
 ```bash
-go -C scripts test ./<fixed package>
+GOWORK=off go -C scripts test ./<fixed package>
 ```
 
 *Commands to use* in `AGENTS.md` decides whether to run a check locally. Leave Go lint, the full Go test run, and Terraform formatting checks, validation, lint, tests and security/policy checks to CI. Report them as 「CI で確かめる」. If a test depends on a specific
@@ -176,7 +176,7 @@ Follow `$commit` for approved commits. Do not push.
 - **`Refs:` footer**: put `Refs: <reviews-dir>/mod_*.md (severity…)` in the body to map the commit to
   the finding md (the `$commit` skill also recognizes this footer).
 - The logical unit is in many cases **per mod or per file** (consistent with stop granularity `dir`).
-  The packages' tests ran in 5; the rest is left to CI.
+  Step 5 holds what was run and what is left to CI; carry its result over as it is.
 
 After committing, get the short hash `git rev-parse --short HEAD` (used in the 7. record).
 

@@ -155,7 +155,7 @@ make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
 ```
 
 `versions-check`・`go-lint`・`go-test` は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。
-「CI で確かめる」と報告する。
+「CI で確かめる」と報告する。CI は変更したファイルで検査を選ぶ。`providers/` だけの更新では3つとも選ばれないので、そのときは対象外と報告する。
 
 `gate` は base ref と比較して落とす。**窓に捕まったなら、それは正しく働いている** —— バイパスを
 書く前に §2 へ戻る。

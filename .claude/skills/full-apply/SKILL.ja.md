@@ -161,7 +161,7 @@ done
 テストを走らせる（`go test` はコンパイルも兼ねる）。
 
 ```bash
-go -C scripts test ./<fixed package>
+GOWORK=off go -C scripts test ./<fixed package>
 ```
 
 検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。lint、
@@ -179,7 +179,7 @@ commit の仕組み（接頭辞の規約、分割中の `--no-verify`、`Co-Auth
 - **`Refs:` footer**: commit を所見の md に対応づけるため、本文に `Refs: <reviews-dir>/mod_*.md (severity…)` を
   置く（`commit` スキルもこの footer を認識する）。
 - 論理的な単位は多くの場合 **mod ごとかファイルごと**である（止まる粒度 `dir` と整合する）。
-  package のテストは 5. で走らせてある。残りは CI に任せる。
+  走らせたものと CI に任せたものは 5. が持つ。その結果をそのまま引き継ぐ。
 
 commit した後、短い hash を `git rev-parse --short HEAD` で得る（7. の記録で使う）。
 

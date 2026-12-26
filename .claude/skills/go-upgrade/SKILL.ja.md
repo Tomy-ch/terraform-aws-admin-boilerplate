@@ -146,7 +146,7 @@ major は自動で上げない（`go get -u` は設計上またがない）。
 ### 8. 検証
 
 `versions-check` は手順 4、`pin-images-check` は手順 5 で、照らすファイルを書いた直後に走らせてある。もう一度は
-走らせない。`go-tidy-check`・`go-fmt-check`・`go-lint`・`go-test` は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。「CI で確かめる」と報告する。
+走らせない。その結果はその時点のものとして報告し、手順 6 と 7 で変わりうる最後の状態は CI に任せる。`go-tidy-check`・`go-fmt-check`・`go-lint`・`go-test` は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。「CI で確かめる」と報告する。
 
 `make` が `go: command not found` で落ちるなら `repo-ops` §1。落ちたゲートは、それ自身が報告した
 とおりに報告する —— **行や件数を落とすフィルタ越しに報告しない**。

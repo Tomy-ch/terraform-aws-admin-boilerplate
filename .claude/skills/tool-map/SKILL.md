@@ -157,7 +157,7 @@ make ai-md-lint MD_GLOBS=<output path>
 
 `make md-fix` runs `markdownlint-cli2 --fix` to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.), and `make md-lint` checks the result against `.markdownlint-cli2.yaml`. Without `MD_GLOBS` both act on the entire repository, and `md-fix` can rewrite unrelated Markdown.
 
-Run them once. Fix what remains by hand (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs). CI checks the whole repository, so do not loop here: report what you fixed after the run as 「CI で確かめる」 (*Commands to use* in `AGENTS.md` decides whether to run a check locally).
+Run them once. Fix what remains by hand (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs). CI checks the whole repository, so do not loop here: report what you fixed after the run as 「CI で確かめる」 (*Commands to use* in `AGENTS.md` decides whether to run a check locally). `tmp/` is excluded from the lint, there and in CI, so skip this for an output under it and say it was not linted.
 
 When `--output=inline`, skip this step (no file was written).
 

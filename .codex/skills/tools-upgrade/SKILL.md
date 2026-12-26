@@ -162,7 +162,8 @@ make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
 ```
 
 `versions-check`, `go-lint` and `go-test` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as
-「CI で確かめる」.
+「CI で確かめる」. CI selects them by the changed files; an update of `providers/` alone selects none of the three, so report them as
+not applicable there.
 
 `gate` compares against the base ref and fails. **If the window catches something, it is working correctly.** Go back
 to §2 before writing a bypass.

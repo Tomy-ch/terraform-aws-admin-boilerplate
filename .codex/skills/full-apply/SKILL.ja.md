@@ -155,7 +155,7 @@ dry-run では、提案する判断とその理由だけを台帳に記録する
 Go の変更は `make ai-go-fmt` で整形する。ディレクトリごとに1回、修正した Go パッケージのテストを走らせる。
 
 ```bash
-go -C scripts test ./<fixed package>
+GOWORK=off go -C scripts test ./<fixed package>
 ```
 
 検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。Go の lint と全体テスト、Terraform の書式検査、validate、lint、テスト、security／policy の検査は CI に委ね、「CI で確かめる」と報告する。テストが既存の実装の特定の構造に依存しているなら、修正がその構造を壊していないことを確かめる。
@@ -168,7 +168,7 @@ go -C scripts test ./<fixed package>
 - **`Refs:` footer**: commit を所見の md に対応づけるため、本文に `Refs: <reviews-dir>/mod_*.md (severity…)` を
   置く（`$commit` スキルもこの footer を認識する）。
 - 論理的な単位は多くの場合 **mod ごとかファイルごと**である（止まる粒度 `dir` と整合する）。
-  パッケージのテストは 5. で走らせた。残りの検査は CI に委ねる。
+  走らせたものと CI に任せたものは 5. が持つ。その結果をそのまま引き継ぐ。
 
 commit した後、短い hash を `git rev-parse --short HEAD` で得る（7. の記録で使う）。
 

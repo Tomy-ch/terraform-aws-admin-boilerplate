@@ -275,8 +275,8 @@ an architecture violation and as a type-design suggestion, and shipping both dou
 
 **Deterministic check output outranks the lenses' reports.** Put what the gates of the areas touched said in the report.
 The place to read it is the Pull Request's CI: when the head under review has a Pull Request, read each gate's result there
-(`gh pr checks <n>`, and the failed step's log). When CI has not reported on that head yet, or there is no Pull Request, write
-「CI で確かめる」 for the gate. Never write "it should pass" for a gate nobody ran.
+(`gh pr checks <n>`, and the failed step's log). When CI has not reported on that head yet, when there is no Pull Request, or
+when the review covers uncommitted changes (CI never saw them), write 「CI で確かめる」 for the gate. Never write "it should pass" for a gate nobody ran.
 
 *Commands to use* in `AGENTS.md` decides whether to run a check locally. In this skill that means one case:
 a single gate settles whether a finding is right. Run that gate once, over the smallest scope that settles it, after the

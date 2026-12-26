@@ -148,8 +148,9 @@ version stops at the 7-day window. If it stops, read `repo-ops` §5. **Bypass on
 
 ### 8. Verify
 
-`versions-check` ran in step 4 and `pin-images-check` in step 5, right after the files they compare were written; do not run them
-again. `go-tidy-check`, `go-fmt-check`, `go-lint` and `go-test` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as 「CI で確かめる」.
+`versions-check` ran in step 4 and `pin-images-check` in step 5, right after the files they compare were written. Do not run them
+again: report those results as of that point, and leave the final state, which steps 6 and 7 can change, to CI. `go-tidy-check`,
+`go-fmt-check`, `go-lint` and `go-test` are left to CI too (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as 「CI で確かめる」.
 
 If `make` fails with `go: command not found`, see `repo-ops` §1. Report a failed gate exactly as it reported
 itself — **never report through a filter that drops lines or counts**.

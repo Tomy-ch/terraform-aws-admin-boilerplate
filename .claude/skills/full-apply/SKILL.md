@@ -3,7 +3,7 @@ name: full-apply
 description: >-
   Apply the findings recorded under `tmp/skills/reviews/` by `full-verify`, fixing them top-down by severity and deferring anything that needs design judgment. The counterpart to the read-only `full-verify`. Use it when asked to 「レビュー指摘を直して」, "apply reviews", or "full apply". Do NOT use it to produce the review in the first place (`full-verify`) or to apply findings from `impl-review` / `test-review`, which report to the user rather than to that directory.
 argument-hint: '[--reviews-dir tmp/skills/reviews] [--severity critical|high|medium|low] [--scope <dirs csv>] [--pace dir|file|all] [--dry-run]'
-allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(go version:*), Bash(go -C scripts test:*), Bash(make ai-go-fmt:*), Bash(mise install:*), Bash(mise exec:*)
+allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(go version:*), Bash(GOWORK=off go -C scripts test:*), Bash(make ai-go-fmt:*), Bash(mise install:*), Bash(mise exec:*)
 ---
 
 # Full Apply
@@ -170,7 +170,7 @@ Format with `make ai-go-fmt`. Then, once per directory rather than once per fix,
 you fixed (`go test` also compiles them):
 
 ```bash
-go -C scripts test ./<fixed package>
+GOWORK=off go -C scripts test ./<fixed package>
 ```
 
 *Commands to use* in `AGENTS.md` decides whether to run a check locally; lint, the full
@@ -188,7 +188,7 @@ full-apply-specific points:
 - **`Refs:` footer**: put `Refs: <reviews-dir>/mod_*.md (severity…)` in the body to map the commit to
   the finding md (the `commit` skill also recognizes this footer).
 - The logical unit is in many cases **per mod or per file** (consistent with stop granularity `dir`).
-  The packages' tests ran in 5; the rest is left to CI.
+  Step 5 holds what was run and what is left to CI; carry its result over as it is.
 
 After committing, get the short hash `git rev-parse --short HEAD` (used in the 7. record).
 

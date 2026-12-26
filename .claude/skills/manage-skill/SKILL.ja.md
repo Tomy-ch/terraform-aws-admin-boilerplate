@@ -216,12 +216,12 @@ gitignore された `tmp/` の下（例 `tmp/skills/manage-skill/<skill-name>-wo
   `description`。
 - `description` が §2 の採用基準を通る —— 起動の判断を助けない行が無く、本体が支えない主張が無く、
   本体が持っていない事実を消していない。
-- **§4 の走査の扱いが決まっている** —— `skill-lint` と `adr-lint` が CI で通ったのを読んだか、「CI で確かめる」と報告した。
+- **§4 の走査の扱いが決まっている** —— `skill-lint` と `adr-lint` の CI の結果を報告し、結果待ちのものは「CI で確かめる」と書いた。
 - 評価の成果物を commit していない（ワークスペースは gitignore された `tmp/` の下）。
 - 保護された経路へ触れていない。変更は `.claude/skills/**` に限られている。
 - 答えを知らない実際の問題で1度通し、契約に欄が無かった場所・埋められなかった欄をすべて直した。
 - ユーザーが出力を確認し、納得している（公式のループ）。
-- 書いたファイルに `MD_GLOBS` で絞った `make ai-md-lint` を最後に1回走らせ、exit code 0 で返った。
+- 書いたファイルに `MD_GLOBS` で絞った `make ai-md-lint` を最後に1回走らせ、exit code を記録した。その後の直しは「CI で確かめる」と報告した。
 - §3 で訳を合わせる対象の `SKILL.md`・`references/`・`prompts/`（対になっているもの）の訳を `/canonicalize-doc` で合わせ、
   `doc-pair-lint` を §4 の走査と同じ形で報告した。
 - 新しく足したか中身を変えたスキル・役が Claude 専用でないなら、検証の後に `/sync-ai` を、この環境を

@@ -122,7 +122,7 @@ A short prose section calling out:
 
 ## Step 7. Verify with Markdown Lint (only when `--output=file`)
 
-For file output, pass the confirmed output path as the single `MD_GLOBS` value to `make ai-md-fix` and then `make ai-md-lint`. Run each once at the end. Read the full result, correct remaining violations in the report by hand, and report the fixes as 「CI で確かめる」. Report any unexpected side effects. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
+For file output, pass the confirmed output path as the single `MD_GLOBS` value to `make ai-md-fix` and then `make ai-md-lint`. Run each once at the end. Read the full result, correct remaining violations in the report by hand, and report the fixes as 「CI で確かめる」. Report any unexpected side effects. `tmp/` is excluded from the lint, there and in CI, so skip this for an output under it and say it was not linted. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 When `--output=inline`, skip this step (no file was written).
 
