@@ -244,7 +244,7 @@ Only write after the user confirms.
 ### 6. Verify with Markdown Lint
 
 Limit the MD_GLOBS of `make ai-md-fix` to the actual output file. If the file has generated regions, format a temporary copy and apply only the fixes to the human-written regions.
-Then run `make ai-md-lint`, fix the in-scope violations, and re-check. Report out-of-scope violations. Do not report completion until the check succeeds.
+Run `make ai-md-lint` on the actual output file using the same `MD_GLOBS`. Run fix and lint once at the end. Correct remaining in-scope violations by hand and report those fixes as 「CI で確かめる」. Report any out-of-scope violations. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 ### 7. Final Verification
 
@@ -267,7 +267,7 @@ Confirm the following before reporting completion:
 - [ ] Issues closed as completed collected, and the excluded ones (scheduled reports and the like) stated at the start of the section
 - [ ] Preview confirmed by the user
 - [ ] `.github/release/<NEW_VERSION>.md` written
-- [ ] `make ai-md-lint` exits cleanly
+- [ ] `make ai-md-lint` ran once on it; what was fixed afterwards is reported as 「CI で確かめる」
 - [ ] User informed that no git operations were performed
 
 ## Notes

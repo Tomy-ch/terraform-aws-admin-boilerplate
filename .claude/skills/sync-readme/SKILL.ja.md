@@ -138,16 +138,14 @@ README を実態に合わせて書き直す。
 ### 6. Markdown Lint で確かめる
 
 ```sh
-make ai-md-fix
-make ai-md-lint
+make ai-md-fix MD_GLOBS=<target README>
+make ai-md-lint MD_GLOBS=<target README>
 ```
 
-`make md-fix` は `markdownlint-cli2 --fix` をリポジトリ全体へ掛ける。`make md-lint` がその結果を
-`.markdownlint-cli2.yaml` に照らして検査する。残った違反は手で直す（見出しの階層、重複する見出し、
-裸の URL）。**`make ai-md-lint` が綺麗に終わるまで、完了と報告しない。**
-
-`make md-fix` はリポジトリ全体に効くので、対象と無関係な Markdown を書き換えることがある。
-完了を報告するとき、そのファイルを列挙する。
+`make md-fix` は `markdownlint-cli2 --fix` を掛け、`make md-lint` がその結果を `.markdownlint-cli2.yaml` に照らして検査する。
+`MD_GLOBS` が無いと、どちらもリポジトリ全体に効き、`md-fix` は無関係な Markdown を書き換えうる。最後に1回走らせ、残った違反は
+手で直す（見出しの階層、重複する見出し、裸の URL）。全体は CI が検査するので、ここで繰り返さない。走らせた後に直したものは
+「CI で確かめる」と報告する（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。
 
 ### 7. 報告する
 
@@ -162,7 +160,7 @@ make ai-md-lint
 - [ ] 自分の README を持つ子ディレクトリが、1行の要約 + リンクになっている（展開していない）。
 - [ ] **terraform-docs の生成区間へ触れていない**（`git diff` で確かめた）。
 - [ ] 消したエントリが他所から参照されていないことを確かめた。
-- [ ] `make ai-md-lint` が綺麗に終わった。
+- [ ] 対象の README に `make ai-md-lint` を1回走らせ、報告されたものを直し、残りを「CI で確かめる」と報告した。
 - [ ] 対象の README 以外のファイルを書き換えていない。
 
 ## 補足

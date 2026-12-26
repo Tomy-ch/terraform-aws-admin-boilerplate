@@ -51,7 +51,7 @@
 
 1. `--reviews-dir`（既定 `tmp/skills/reviews`）に `mod_*.md` があることを確かめる。無ければユーザーに
    「先に `$full-verify` を走らせる」と伝えて終える。
-2. Go の道具を変えるなら、編集の前に、PATH 上の pin された toolchain を確かめ、影響する package を build・vet・test する。道具が無いか version がずれているなら報告する。Terraform では、影響する root について AGENTS.md が求める検査を使う。実 AWS への apply と GitHub の設定の変更は人の手順である。
+2. Go の変更では、PATH 上の指定されたツールチェーンが `go version` に応答することを確かめる。Terraform の変更では `terraform version` への応答を確かめる。道具が無いか版がずれているなら報告する。実 AWS への apply と GitHub の設定の変更は人の手順である。
 
 ### 1. スコープ／重大度／止まる粒度を確かめる（1度だけ）
 
@@ -114,7 +114,7 @@ dry-run では、提案する判断とその理由だけを台帳に記録する
 5. **保留するなら**: 触らない。台帳と mod に、理由を付けて ⏭️ を記録する。
 6. 次の所見／次のファイルへ進む。
 
-ファイル（またはディレクトリ）の修正が揃ったら、**5. 検証 → 6. commit → 7. 記録**を行う。
+ディレクトリの修正が揃ったら、**5. 検証**を1回行い、**6. commit → 7. 記録**へ進む。
 
 ### 判断の方針（直す vs 疑わしい = 保留）
 
@@ -152,18 +152,14 @@ dry-run では、提案する判断とその理由だけを台帳に記録する
 
 ### 5. 検証
 
-Terraform では、整形、validate、lint、テストと、当てはまる security／policy の検査を走らせる。変えた Go の package について、少なくとも **gofmt / build / vet / test** を通す。
+Go の変更は `make ai-go-fmt` で整形する。ディレクトリごとに1回、修正した Go パッケージのテストを走らせる。
 
 ```bash
-gofmt -l <changed.go>            # empty output = formatting OK
-go build ./path/to/pkg/...
-go vet ./path/to/pkg/...
-go test ./path/to/pkg/...
+GOWORK=off go -C scripts test ./<fixed package>
 ```
 
-できれば正規の `make ai-go-fmt` → `make ai-go-lint` → `make ai-go-test` を使う。テストが既存の実装の特定の
-構造に依存しているなら、修正がそれを壊していないことを必ず確かめる。緑にならない修正は
-commit しない。原因に判断を要するなら、保留へ戻す。
+検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。Go の lint と全体テスト、Terraform の書式検査、validate、lint、テスト、security／policy の検査は CI に委ね、「CI で確かめる」と報告する。テストが既存の実装の特定の構造に依存しているなら、修正がその構造を壊していないことを確かめる。
+テストが落ちた修正は commit しない。原因に判断を要するなら、保留へ戻す。
 
 ### 6. commit
 
@@ -172,7 +168,7 @@ commit しない。原因に判断を要するなら、保留へ戻す。
 - **`Refs:` footer**: commit を所見の md に対応づけるため、本文に `Refs: <reviews-dir>/mod_*.md (severity…)` を
   置く（`$commit` スキルもこの footer を認識する）。
 - 論理的な単位は多くの場合 **mod ごとかファイルごと**である（止まる粒度 `dir` と整合する）。
-  検証は 5. で済んでいる。
+  走らせたものと CI に任せたものは 5. が持つ。その結果をそのまま引き継ぐ。
 
 commit した後、短い hash を `git rev-parse --short HEAD` で得る（7. の記録で使う）。
 

@@ -109,32 +109,31 @@ For skills (`SKILL.md`) and Markdown role definitions, put the move and the Engl
 
 ### 4. Verify
 
-The document-pair check targets the paths Git tracks. Before the check, `git add` both the canonical and the translation.
+The document-pair check targets the paths Git tracks. `git add` both the canonical and the translation.
 If only the translation is tracked, it is judged as having no canonical, even if the canonical file exists in the working tree.
 If only the canonical is tracked, an unregistered translation in the working tree is not checked.
 If the canonical matches neither an exemption nor the grace for untranslated documents, it is judged as missing a translation.
 The structure of a new pair is checked only once both are registered.
 
 ```sh
-make ai-doc-pair-lint
-make ai-md-lint
+make ai-md-lint MD_GLOBS="<canonical> <translation>"
 ```
 
-If you touched an ADR, also run `make ai-adr-lint`; if you touched a skill or role, also run `make ai-skill-lint`.
-Confirm each check's exit code. For meaning, read the canonical and the translation side by side, section by section, and fix drift. Report drift that needs a judgment.
+Run Markdown lint once at the end and confirm its exit code. Leave `doc-pair-lint`, `adr-lint` for ADRs, and
+`skill-lint` for skills or roles to CI. *Commands to use* in `AGENTS.md` decides whether to run a check locally. Report those gates as 「CI で確かめる」. For meaning, read the canonical and the translation side by side, section by section, and fix drift. Report drift that needs a judgment.
 
 ### 5. Report
 
-Report the files paired or aligned, the grace rows removed, the check commands and exit codes, and the places the side-by-side reading fixed and the places that remain.
+Report the files paired or aligned, the grace rows removed, the check commands and exit codes, the checks left to CI, and the places the side-by-side reading fixed and the places that remain.
 
 ## Checklist
 
 - [ ] Confirmed the target and direction with the user.
 - [ ] In `migrate`, moved the Japanese to the translation side with `git mv`, and registered the note and other changes with `git add X.ja.md`.
   Normally committed the move and the note first; for skills and Markdown role definitions, put the English canonical in the same commit.
-- [ ] Ran `git add` on both the canonical and the translation before the checks.
+- [ ] Ran `git add` on both the canonical and the translation.
 - [ ] The translation has a note naming the canonical at its top, and has no frontmatter.
-- [ ] Headings, code blocks, link targets, generated regions and markers are 1:1, and `make ai-doc-pair-lint` and `make ai-md-lint` exit 0.
-- [ ] Kept the numbers, count and meaning of ADR decisions, and, where applicable, `make ai-adr-lint` exits 0.
-- [ ] If a skill or role was touched, `make ai-skill-lint` exits 0.
+- [ ] Headings, code blocks, link targets, generated regions and markers are 1:1, and the narrowed `make ai-md-lint` ran once.
+- [ ] Kept the numbers, count and meaning of ADR decisions, where applicable.
+- [ ] Reported the applicable whole-tree checks as 「CI で確かめる」.
 - [ ] Read only translations of the confirmed pairs, and wrote only files within the permitted scope.

@@ -139,8 +139,9 @@ Follow-up review: 2027-01-20 (trigger: yearly; scope: all items; versions read: 
   `Findings not adopted and reasons:` の一覧、照らした Security Hub のコントロールの表、`.tf`、ADR。知見を足す・外す・
   直すことは、設定の変更と同じく ADR-0207 に従う後の作業である。
 
-書いた後に `make ai-ref-record-lint`（引数を取らず、`usecases/` と `modules/` の全体を見る）と、書いた README に絞った
-`make ai-md-lint` を当て、exit code で確かめる。`ref-record-lint` が追従の行について見るのは、形（日付・契機・範囲・
+書いた後に、書いた README へ `MD_GLOBS` で絞った `make ai-md-lint` を1回当て、exit code で確かめる。`ref-record-lint` は
+引数を取らず `usecases/` と `modules/` の全体を見るので、CI に任せ、「CI で確かめる」と報告する
+（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。`ref-record-lint` が追従の行について見るのは、形（日付・契機・範囲・
 読んだ版・件数）、日付が参照日以後であること、件数の合計が対象と一致すること、置き場だけである。対を落とさずに
 数えたか、判定と原典の読みが正しいかは見ない —— 成功をその証拠として報告しない。
 
@@ -164,7 +165,7 @@ no difference: <n> / deviation declared: <n> / difference: <n>
 - <README> の <項目> ↔ <原典> —— 宣言: <usecase の ADR と決定番号 / module の README の節と項目>
 
 ### 書いた行
-- <README>: `Follow-up review: ...`（`make ai-ref-record-lint`・`make ai-md-lint` の exit code）
+- <README>: `Follow-up review: ...`（`make ai-md-lint` の exit code。`ref-record-lint` は CI で確かめる）
 
 ### 範囲の外・未判定
 - <抽出で期限の来ていなかった README と日付 / 確かめなかった項目>
@@ -183,7 +184,7 @@ no difference: <n> / deviation declared: <n> / difference: <n>
 - ✅ 両側を、この回で、実際に開いたものから読む
 - ✅ 対ごとに、判定より先に前提を書く
 - ✅ 値は3つだけ。届かなかった原典は未読として報告する
-- ✅ 書くのは `Follow-up review:` の行だけ。書いた後に `make ai-ref-record-lint` と `make ai-md-lint`
+- ✅ 書くのは `Follow-up review:` の行だけ。書いた後に、書いた README へ `make ai-md-lint` を1回
 - ❌ `.tf`・ADR・知見の一覧・`Reference date:` を書き換える
 - ❌ どちらを動かすかを推奨する
 - ❌ 届かなかった原典を「no difference」にする

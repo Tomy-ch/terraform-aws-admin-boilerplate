@@ -234,21 +234,13 @@ merge でない各 commit の件名を見て、区分へ振り分ける。この
 書いた後に、次を実行する。
 
 ```sh
-make ai-md-fix
-make ai-md-lint
+make ai-md-fix MD_GLOBS=.github/release/<NEW_VERSION>.md
+make ai-md-lint MD_GLOBS=.github/release/<NEW_VERSION>.md
 ```
 
-`make md-fix` はリポジトリ全体に `markdownlint-cli2 --fix` を掛け、よくある問題（見出し・箇条・コードブロックの前後の空行、行末の空白、ファイル末尾の改行など）を自動で直す。続いて `make md-lint` が、結果が `.markdownlint-cli2.yaml` に照らして違反の無いことを確かめる。
+`make md-fix` は `markdownlint-cli2 --fix` を走らせ、よくある問題（見出し・リスト・コードブロックの前後の空行、行末の空白、ファイル末尾の改行など）を自動で直す。`make md-lint` が、その結果を `.markdownlint-cli2.yaml` に照らして検査する。`MD_GLOBS` が無いと、どちらもリポジトリ全体に効き、`md-fix` は無関係な Markdown を書き換えうる。
 
-`make ai-md-lint` が違反を残して報告したら:
-
-1. lint の出力を読む。
-2. 違反を手で直す（自動の修正では解けない規則。例: 見出しの階層、見出しの重複、裸の URL）。
-3. 違反が無くなるまで、`make ai-md-fix`、続いて `make ai-md-lint` を再実行する。
-
-`make ai-md-lint` が違反なしで終わるまで、スキルの完了を報告しない。
-
-`make md-fix` はリポジトリ全体に掛かるので、このリリースノートと関係の無い Markdown のファイルを変えることがある。完了を報告するとき、そうしたファイルを挙げ、ユーザーが広がった変更の全体を見直せるようにする。
+1回走らせる。残ったものは手で直す（自動の修正では解けない規則。例: 見出しの階層、見出しの重複、裸の URL）。全体は CI が検査するので、ここで繰り返さない。走らせた後に直したものは「CI で確かめる」と報告する（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。
 
 ### 7. 最後の確かめ
 
@@ -271,7 +263,7 @@ make ai-md-lint
 - [ ] 完了として閉じた issue を集め、除いたもの（定期の報告など）を節の冒頭に書いた
 - [ ] 下見をユーザーが確かめた
 - [ ] `.github/release/<NEW_VERSION>.md` を書いた
-- [ ] `make ai-md-lint` が違反なしで終わる
+- [ ] それに `make ai-md-lint` を1回走らせ、その後に直したものを「CI で確かめる」と報告した
 - [ ] git の操作をしていないことをユーザーへ伝えた
 
 ## 補足
