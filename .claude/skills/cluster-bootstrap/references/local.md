@@ -127,7 +127,7 @@ When the PR touched a file that the promotion admission reads
 - The networks are those of the worktree's compose project. Delete them with the commands of `/submit-pr` Step 10, before `merge 可`
   and again in the cleanup. They leave a network that a container is attached to. Do not prune, which would also delete other
   windows' networks.
-- In the cleanup, also delete that project's images and volumes, in the worktree. The name filter leaves shared ones: compose labels a
+- In the cleanup, also delete that project's images and Go cache volumes, in the worktree. Leave any other volume: it may hold data that cannot be rebuilt. The name filter leaves shared ones: compose labels a
   shared image or volume with the project that made it, so `docker compose down --rmi local -v` would delete it.
 
   ```sh
@@ -135,7 +135,7 @@ When the PR touched a file that the promotion admission reads
   if [ -n "$project" ]; then
     docker image ls --filter "label=com.docker.compose.project=$project" --filter "reference=$project-*" --format '{{.Repository}}:{{.Tag}}' |
       while read -r i; do docker image rm "$i"; done
-    docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "name=^${project}_" |
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "name=^${project}_go_(mod|build)_cache\$" |
       while read -r v; do docker volume rm "$v"; done
   fi
   ```
