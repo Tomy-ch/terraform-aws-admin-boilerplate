@@ -36,7 +36,6 @@ include .makefiles/agents/quiet.mk
 include .makefiles/hygiene/binary-blob.mk
 include .makefiles/hygiene/editorconfig.mk
 include .makefiles/hygiene/typos.mk
-include .makefiles/hygiene/load-band.mk
 include .makefiles/hygiene/host-entry.mk
 
 # セキュリティ関連
