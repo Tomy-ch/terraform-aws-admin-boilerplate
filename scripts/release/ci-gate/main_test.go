@@ -291,7 +291,7 @@ func Test_run(t *testing.T) {
 				err := runWith(prArgs("poll"), repoOf(repoDecl, map[string]string{checksdecl.File: head}).reader(), prEnv(t, "head"), &out, api, newFakeClock().clock())
 				require.ErrorIs(t, err, errRemoved)
 				require.ErrorContains(t, err, "go")
-				assert.Contains(t, out.String(), "## gate")
+				assert.Contains(t, out.String(), "## ci-gate")
 				assert.Equal(t, 0, *n)
 			})
 		}
@@ -746,7 +746,7 @@ func Test_report(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			verdict := errFailed
-			err := report("", "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}, {Name: "b", State: stateOK, Result: "skipped"}}, verdict, &out)
+			err := report("", "ci-gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}, {Name: "b", State: stateOK, Result: "skipped"}}, verdict, &out)
 			require.ErrorIs(t, err, errFailed)
 			assert.Contains(t, out.String(), "| a | はい | はい | failure | ❌ |")
 			assert.Contains(t, out.String(), "| b | いいえ | いいえ | skipped | - |")
@@ -756,7 +756,7 @@ func Test_report(t *testing.T) {
 			t.Parallel()
 			summary := filepath.Join(t.TempDir(), "summary.md")
 			var out bytes.Buffer
-			err := report(summary, "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
+			err := report(summary, "ci-gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
 			require.ErrorIs(t, err, errFailed)
 			raw, err := os.ReadFile(summary)
 			require.NoError(t, err)
@@ -770,8 +770,8 @@ func Test_report(t *testing.T) {
 		t.Run("添える行を表の前に書く", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, report("", "gate", []row{{Name: "a", State: stateOK, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
-			assert.True(t, strings.HasPrefix(out.String(), "## gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
+			require.NoError(t, report("", "ci-gate", []row{{Name: "a", State: stateOK, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
+			assert.True(t, strings.HasPrefix(out.String(), "## ci-gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
 			assert.Equal(t, 1, strings.Count(out.String(), "取り除きに関わる: いいえ"))
 		})
 
@@ -780,14 +780,14 @@ func Test_report(t *testing.T) {
 			summary := filepath.Join(t.TempDir(), "summary.md")
 			require.NoError(t, os.WriteFile(summary, []byte("prev\n"), 0o600))
 			var out bytes.Buffer
-			err := report(summary, "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
+			err := report(summary, "ci-gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}}, errFailed, &out)
 			require.ErrorIs(t, err, errFailed)
 			raw, err := os.ReadFile(summary)
 			require.NoError(t, err)
 			assert.Equal(t, "prev\n"+out.String(), string(raw))
 		})
 
-		for _, title := range []string{"gate", "line-gate"} {
+		for _, title := range []string{"ci-gate", "line-gate"} {
 			t.Run(title+" の成功の判定は summary に全体を書く", func(t *testing.T) {
 				t.Parallel()
 				summary := filepath.Join(t.TempDir(), "summary.md")
@@ -810,7 +810,7 @@ func Test_report(t *testing.T) {
 		t.Run("summary を開けなければ誤りにする", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			err := report(filepath.Join(t.TempDir(), "no", "dir"), "gate", nil, nil, &out)
+			err := report(filepath.Join(t.TempDir(), "no", "dir"), "ci-gate", nil, nil, &out)
 			require.ErrorIs(t, err, errWrite)
 			assert.NotErrorIs(t, err, errFailed)
 		})

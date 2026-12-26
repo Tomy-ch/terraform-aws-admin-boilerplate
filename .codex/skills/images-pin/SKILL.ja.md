@@ -135,7 +135,7 @@ OK / FAIL を報告する。`docker-lint` は CI に委ね、「CI で確かめ�
 - **動きの速いタグは止まることがある。** タグが `N` 日より短い間隔で再ビルドされると、現在の digest は常に出来立てで、pin は最後の熟成済みのものから先へ進まない。それは受け入れた cooldown の費用である。セキュリティの修正をもっと早く採る必要があるときだけ、意図して `N` を下げ（危険を書き留める）—— そしてそうするときは、急ぎだけを理由に上書きせず、先に digest を調べる（手順 3）。
 - **証拠が薄いのはエコシステムの性質であり、調査の欠けではない。** 再ビルドには読むソースの差分が無いので、ここでの `$supply-chain-triage` は SBOM のパッケージの差分と image config に頼り、しばしば INSUFFICIENT-EVIDENCE を返す。rule 2 と rule 3 は、まさにこのエコシステムが直接答えられないから在る。だからその窓は、より短い `RegistryWindowDays` ではなく `PinWindowDays` である（どちらも `scripts/lib/cooldown` に在る）。
 - **マルチアーキテクチャの digest。** `resolve` は最上位の image-index の digest を pin し（Docker はそこからプラットフォームごとの manifest を解決する）、経過の確かめにはプラットフォームごとの `created` のうち最も早いものを読む。
-- **強制。** ローカルは lefthook の `pin-images-check`（glob は `docker/**/Dockerfile` + `docker-compose.yaml` + `docker/images-pin.toml`）、CI は `.github/workflows/repo-lint.yaml` の `pin-images-check` の部分。**こちらは merge を実際に塞ぐ** —— `.github/settings/checks.json` の `required: true` の検査 `repo-lint` が部分 `pin-images-check` を持ち、Pull Request の `gate` と線の検証の `line-gate` がその結果で判定する。走らせるかどうかは gate が `checks.json` の部分の `paths` で決め、この workflow は `pull_request` で起動しない（ADR-0603 決定16-17）。
+- **強制。** ローカルは lefthook の `pin-images-check`（glob は `docker/**/Dockerfile` + `docker-compose.yaml` + `docker/images-pin.toml`）、CI は `.github/workflows/repo-lint.yaml` の `pin-images-check` の部分。**こちらは merge を実際に塞ぐ** —— `.github/settings/checks.json` の `required: true` の検査 `repo-lint` が部分 `pin-images-check` を持ち、Pull Request の `ci-gate` と線の検証の `line-gate` がその結果で判定する。走らせるかどうかは gate が `checks.json` の部分の `paths` で決め、この workflow は `pull_request` で起動しない（ADR-0603 決定16-17）。
 - **冪等性**: 2回目の `apply` は何もせず、`pin-images-check` は通る。
 - このスキルは自動で push しない。
 

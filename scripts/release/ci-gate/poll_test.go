@@ -872,8 +872,8 @@ func Test_runPoll(t *testing.T) {
 		require.NoError(t, runWith(append(prArgv, "--summary", summary), g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()))
 		got := out.String()
 		assert.Equal(t, 1, strings.Count(got, "⏳ 待っている検査（起動から 20s）: always\n"))
-		assert.Equal(t, 1, strings.Count(got, "## gate"))
-		assert.Less(t, strings.Index(got, "⏳"), strings.Index(got, "## gate"))
+		assert.Equal(t, 1, strings.Count(got, "## ci-gate"))
+		assert.Less(t, strings.Index(got, "⏳"), strings.Index(got, "## ci-gate"))
 		sum, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
 		require.NoError(t, err)
 		assert.NotContains(t, string(sum), "⏳")

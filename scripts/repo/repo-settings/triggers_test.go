@@ -35,7 +35,7 @@ on:
   pull_request:
 
 jobs:
-  gate:
+  ci-gate:
     if: ${{ github.event_name != 'pull_request' || contains(fromJSON('["old"]'), github.base_ref) }} # branch-set: deploy
     runs-on: ubuntu-latest
     steps:
@@ -56,7 +56,7 @@ on:
   pull_request:
 
 jobs:
-  gate:
+  ci-gate:
     if: ${{ github.event_name != 'pull_request' || contains(fromJSON('["admin", "prod"]'), github.base_ref) }} # branch-set: deploy
     runs-on: ubuntu-latest
     steps:

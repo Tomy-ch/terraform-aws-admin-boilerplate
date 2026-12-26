@@ -28,7 +28,7 @@ const callerIf = "    if: ${{ !cancelled() && needs.detect-infra-code.result == 
 // gateCallerWorkflow は、検出の job detect-infra-code の成功を待って plan.yaml を呼ぶ job を持つ、pull_request で
 // 起動する workflow。
 var gateCallerWorkflow = strings.Join([]string{
-	"name: PR Gate",
+	"name: CI Gate",
 	"",
 	"on:",
 	"  pull_request:",
