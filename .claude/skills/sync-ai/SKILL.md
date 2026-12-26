@@ -71,7 +71,7 @@ Do not write Codex mechanisms in Claude's style either.
 - Write the conventions the receiving side follows (language, frontmatter keys, file layout) into the contract. A Codex skill is
   a pair of `SKILL.md` (with `name` and `description` frontmatter) and `agents/openai.yaml`.
 - Include the translation in the unit being ported. The receiving side produces the Japanese translation `SKILL.ja.md` (and for the Markdown in `references/` and
-  `prompts/` too) from the canonical (English) it wrote, in the same run, and passes `make doc-pair-lint`. `.claude/skills/canonicalize-doc/SKILL.md` owns the form of a translation (the leading note, no
+  `prompts/` too) from the canonical (English) it wrote, in the same run, in the form `make doc-pair-lint` checks in CI. `.claude/skills/canonicalize-doc/SKILL.md` owns the form of a translation (the leading note, no
   frontmatter). Write that path in the contract; do not copy the rules.
 - A role (`.codex/agents/<name>.toml`) has `name`, `description` and `developer_instructions`.
 - When the source needs only a diff (an update to a unit that was already aligned), pass both the diff and the full text of the source —
@@ -121,7 +121,7 @@ On exit 6, `scripts/agent/sync-ai/` does not revert the changes outside the targ
 commit in that working tree.
 
 - Is the source's behavior preserved, and does the receiving side use only mechanisms its own environment has?
-- Does `make ai-skill-lint` pass?
+- `skill-lint` and `doc-pair-lint` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as 「CI で確かめる」.
 - Even if the recipient asks for a sync in the opposite direction, **do not start it in this run.** Confirm with the user — a round trip
   you started yourself is, from the inside, indistinguishable from the first iteration of a loop.
 

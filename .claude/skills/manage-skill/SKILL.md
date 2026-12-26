@@ -139,14 +139,15 @@ turns red when something it names disappears.**
 - **Open ADR numbers and decision numbers before citing them.** A number is an order, not an identity, and can
   be compacted (ADR-0001 decisions 5-9).
 
-On every creation and update, confirm **by machine** that what you named exists. Rereading does not find it.
+On every creation and update, what you named is confirmed **by machine**. Rereading does not find it. CI runs both checks
+(*Commands to use* in `AGENTS.md` decides whether to run a check locally).
 
-- `make ai-skill-lint` — `make` targets / `/<skill>` / paths. It looks at what Markdown under
+- `make skill-lint` — `make` targets / `/<skill>` / paths. It looks at what Markdown under
   `.claude/skills/**` names in inline code spans. It does not look inside fences, because those are examples.
-- `make ai-adr-lint` — ADR numbers and slugs. It also looks at path-form links pointing in from **outside**
+- `make adr-lint` — ADR numbers and slugs. It also looks at path-form links pointing in from **outside**
   `docs/adr/`.
 
-Confirm both by exit code. Do not glance at the output and write "it seems to have passed".
+Report both as 「CI で確かめる」 until CI has reported, and read the result there. Do not write "it seems to have passed".
 
 **There is no suppression mechanism.** There is no marker that silences the check per line, and no outlet that
 lets a failing line pass. Sentences that need to mention something nonexistent are not rare
@@ -201,7 +202,7 @@ apply the overlay — placement, frontmatter and description density, the eval w
 - Unlike an installed plugin's skill, a repository skill can be written in place — no step of copying it to a
   temporary directory is needed.
 - As the eval baseline, snapshot the skill before editing into `tmp/`, as the official procedure does.
-- After editing, always run the §4 sweep. **Check the description against the body and fix it** (§2).
+- After editing, account for the §4 sweep (CI runs it). **Check the description against the body and fix it** (§2).
 
 ## Run it once on a real problem before calling it done
 
@@ -243,15 +244,15 @@ judgment matches real use.
   `description`.
 - The `description` passes the §2 admission criterion — no line that does not help the invocation decision, no
   claim the body does not support, and no fact removed that the body does not hold.
-- **You ran the §4 sweep** — `make ai-skill-lint` and `make ai-adr-lint` both returned exit code 0.
+- **The §4 sweep is accounted for** — reported the CI results of `skill-lint` and `adr-lint`, or wrote 「CI で確かめる」 where a result is pending.
 - No eval artifacts are committed (the workspace is under the gitignored `tmp/`).
 - No protected path was touched. The change is limited to `.claude/skills/**`.
 - You ran it once on a real problem whose answer you did not know, and fixed every place where the contract had
   no field and every field you could not fill.
 - The user has reviewed the output and is satisfied (the official loop).
-- `make ai-md-lint` passes.
+- Ran `make ai-md-lint` once at the end with `MD_GLOBS` limited to the written files and recorded its exit code. Report fixes made after that run as 「CI で確かめる」.
 - For every `SKILL.md`, `references/`, and `prompts/` file (those that are paired) whose translation §3 requires
-  syncing, you synced the translation with `/canonicalize-doc`, and `make ai-doc-pair-lint` returned exit code 0.
+  syncing, you synced the translation with `/canonicalize-doc`, and `doc-pair-lint` is reported the same way as the §4 sweep.
 - If a skill or role you newly added or changed in content is not Claude-only, you invoked `/sync-ai` after
   verification, with this environment as the source. `make skill-lint` checks half of that existence — a skill
   or role present on only one side fails. To keep one as Claude-only, list it with the reason in the exception
