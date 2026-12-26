@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,15 +15,17 @@ import (
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
-	"scripts/lib/xerrors"
 )
 
-var requirementEnvs = []branchdecl.DeployBranch{
-	{Branch: "admin", Env: "admin"}, {Branch: "security", Env: "security"}, {Branch: "log-archive", Env: "log-archive"},
-	{Branch: "production", Env: "prd"}, {Branch: "staging", Env: "stg"}, {Branch: "develop", Env: "dev"},
-}
+var requirementEnvs = []string{"admin", "security", "log-archive", "prd", "stg", "dev"}
 
-// requirementSpecs は、requirementEnvs が求める8つ。[rulesetSpecs] が対象や context を落としたときに、確かめる相手まで
+const requirementBranches = `{"deploy": [
+  {"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "security", "env": "security", "from": ["release/"]},
+  {"branch": "log-archive", "env": "log-archive", "from": ["release/"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true, "after": ["develop", "staging"]},
+  {"branch": "staging", "env": "stg", "from": ["release/"]}, {"branch": "develop", "env": "dev", "from": ["release/"]}
+], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
+
+// requirementSpecs は、requirementBranches が求める8つ。[rulesetSpecs] が対象や context を落としたときに、確かめる相手まで
 // 一緒に縮まないよう、組み立てずに書く。
 var requirementSpecs = []rulesetSpec{
 	{path: ".github/settings/rulesets/release.json", name: "release", role: "line", include: "refs/heads/release/**/*", contexts: []string{"ci-gate"}},
@@ -34,36 +38,47 @@ var requirementSpecs = []rulesetSpec{
 	{path: ".github/settings/rulesets/develop.json", name: "develop", role: "deploy", include: "refs/heads/develop", contexts: []string{"deploy-source-check-dev", "plan-dev-identity", "plan-dev-workload", "line-gate"}},
 }
 
-// writeRequirementRepo は、requirementEnvs のどの env も plan を2つ持つ checks.json と、生成どおりの8つの ruleset を建てます。
-func writeRequirementRepo(t *testing.T) (string, branches) {
+// writeRequirementRepo は、requirementEnvs のどの env も plan を2つ持ち、8つの ruleset が生成どおりの、宣言の一式を建てます。
+func writeRequirementRepo(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
+	root := writeRepo(t, releaseFixture)
+	require.NoError(t, os.Rename(filepath.Join(root, "env/x"), filepath.Join(root, "env/admin")))
+	require.NoError(t, os.Remove(filepath.Join(root, mainFile)))
+	writeFile(t, root, branchesFile, requirementBranches)
+	writeFile(t, root, ".github/workflows/apply.yaml", strings.NewReplacer("- main", "- admin", "x-apply", "admin-apply").Replace(applyWorkflowFixture))
+	writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  push:\n    branches: # branch-set: deploy-env:prd\n      - 'production'\nconcurrency:\n  group: ${{ github.ref }}\n")
+	var xEnvs []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(environmentsFixture), &xEnvs))
+	var environments []map[string]any
 	list := make([]map[string]any, 0, len(requirementEnvs))
-	for _, d := range requirementEnvs {
+	for _, env := range requirementEnvs {
+		writeFile(t, root, "env/"+env+"/identity/main.tf", mustReplace(t, identityRootFixture, `"x"`, `"`+env+`"`))
+		for _, e := range xEnvs {
+			// dev はデプロイブランチの merge を承認とするので、承認の environment を持たない。
+			if suffix, ok := strings.CutPrefix(e["name"].(string), "x-"); ok && (env != "dev" || suffix != "ops-approve") {
+				e = maps.Clone(e)
+				e["name"] = env + "-" + suffix
+				if env == "dev" {
+					delete(e, "reviewers")
+				}
+				environments = append(environments, e)
+			}
+		}
 		list = append(list, map[string]any{
-			"name": "plan-" + d.Env, "workflow": "plan-" + d.Env + ".yaml", "paths": []string{}, "scope": "tree", "required": true,
-			"plan_env": d.Env, "contexts": []string{"plan-" + d.Env + "-identity", "plan-" + d.Env + "-workload"},
+			"name": "plan-" + env, "workflow": "plan-" + env + ".yaml", "paths": []string{}, "scope": "tree", "required": true,
+			"plan_env": env, "contexts": []string{"plan-" + env + "-identity", "plan-" + env + "-workload"},
 		})
 	}
 	src, err := json.Marshal(map[string]any{"checks": list})
 	require.NoError(t, err)
 	writeFile(t, root, checksdecl.File, string(src))
+	src, err = json.Marshal(environments)
+	require.NoError(t, err)
+	writeFile(t, root, environmentsFile, string(src))
 	for _, s := range requirementSpecs {
 		writeFile(t, root, s.path, rulesetFixture(s.name, s.include, s.role == roleLine, s.contexts...))
 	}
-	return root, lineBranches(requirementEnvs...)
-}
-
-// checkDeclared は、make repo-settings-check が ruleset の宣言について見る2つ —— 検証と、生成する区間のずれ —— を当てます。
-func checkDeclared(root string, b branches) error {
-	decls, err := readRulesets(root, b)
-	if err != nil {
-		return err
-	}
-	if drifted := driftedRulesets(decls); len(drifted) > 0 {
-		return xerrors.Wrapf(errRulesetDrift, "%s", strings.Join(drifted, ", "))
-	}
-	return nil
+	return root
 }
 
 func mustReplace(t *testing.T, src, from, to string) string {
@@ -79,8 +94,8 @@ func Test_rulesetRequirements(t *testing.T) {
 
 	t.Run("8つとも揃っていれば通る", func(t *testing.T) {
 		t.Parallel()
-		root, b := writeRequirementRepo(t)
-		require.NoError(t, checkDeclared(root, b))
+		root := writeRequirementRepo(t)
+		require.NoError(t, applyOrCheck(root, true, &bytes.Buffer{}))
 	})
 
 	type mutation struct {
@@ -111,6 +126,9 @@ func Test_rulesetRequirements(t *testing.T) {
 		{"required の一覧のキーを大文字にする", `"required_status_checks": [`, `"REQUIRED_STATUS_CHECKS": [`, errRegion},
 		{"required の一覧を別のルールへ移す", `"require_code_owner_review": true,`, `"require_code_owner_review": true, "required_status_checks": [],`, errRegion},
 		{"対象を変える", `"refs/heads/`, `"refs/heads/x`, errRulesetDrift},
+		{"対象を文字列でなくする", `"include": [`, `"include": [1,`, errRulesetDrift},
+		{"context を object でなくする", `"required_status_checks": [`, `"required_status_checks": ["x", `, errRulesetDrift},
+		{"報告元を文字列にする", `"integration_id": 15368`, `"integration_id": "15368"`, errRulesetDrift},
 		{"報告元の限定を1つ外す", ",\n            \"integration_id\": 15368", ``, errRulesetDrift},
 		{"報告元を1つ変える", `"integration_id": 15368`, `"integration_id": 1`, errRulesetDrift},
 	}
@@ -128,11 +146,11 @@ func Test_rulesetRequirements(t *testing.T) {
 		fails := func(name string, wantErr error, mutate func(t *testing.T, root, src string)) {
 			t.Run(s.name+" から"+name+"と落ちる", func(t *testing.T) {
 				t.Parallel()
-				root, b := writeRequirementRepo(t)
+				root := writeRequirementRepo(t)
 				src, err := os.ReadFile(filepath.Join(root, s.path))
 				require.NoError(t, err)
 				mutate(t, root, string(src))
-				err = checkDeclared(root, b)
+				err = applyOrCheck(root, true, &bytes.Buffer{})
 				require.ErrorIs(t, err, wantErr)
 				assert.ErrorContains(t, err, s.path)
 			})
@@ -174,9 +192,11 @@ func Test_rulesetRequirements(t *testing.T) {
 
 	t.Run("デプロイブランチを足して ruleset を足さなければ落ちる", func(t *testing.T) {
 		t.Parallel()
-		root, b := writeRequirementRepo(t)
-		b.Deploy = append(slices.Clone(b.Deploy), branchdecl.DeployBranch{Branch: "sandbox", Env: "sbx"})
-		err := checkDeclared(root, b)
+		root := writeRequirementRepo(t)
+		b, err := readBranches(root)
+		require.NoError(t, err)
+		b.Deploy = append(b.Deploy, branchdecl.DeployBranch{Branch: "sandbox", Env: "sbx"})
+		_, err = readRulesets(root, b)
 		require.ErrorIs(t, err, errMissingRuleset)
 		assert.ErrorContains(t, err, rulesetFile("sandbox"))
 	})

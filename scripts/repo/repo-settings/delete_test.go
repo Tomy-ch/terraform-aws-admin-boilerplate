@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"net/http"
 	"strings"
 	"testing"
@@ -129,7 +130,7 @@ func Test_deleteRuleset(t *testing.T) {
 	t.Run("宣言を読めなければ、問い合わせずに失敗する", func(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, map[string]fakeResponse{})
-		require.Error(t, deleteRuleset(context.Background(), t.TempDir(), c, repo, "old", &bytes.Buffer{}))
+		require.ErrorIs(t, deleteRuleset(context.Background(), t.TempDir(), c, repo, "old", &bytes.Buffer{}), fs.ErrNotExist)
 		assert.Equal(t, 0, requestCount(f))
 	})
 
@@ -165,6 +166,14 @@ func Test_checkReplaced(t *testing.T) {
 		t.Parallel()
 		_, c := newFakeGitHub(t, map[string]fakeResponse{})
 		require.ErrorIs(t, checkReplaced(context.Background(), c, repo, nil, ids), errNoRulesets)
+	})
+
+	t.Run("一覧に在った ruleset が本体を読むときに消えていれば errNotFound", func(t *testing.T) {
+		t.Parallel()
+		routes := deleteRoutes(t)
+		routes["GET /repos/o/r/rulesets/9"] = fakeResponse{status: http.StatusNotFound, body: "x"}
+		_, c := newFakeGitHub(t, routes)
+		require.ErrorIs(t, checkReplaced(context.Background(), c, repo, declared(t), ids), errNotFound)
 	})
 
 	t.Run("承認者数の例外が在っても、同じ ruleset のほかのずれで失敗する", func(t *testing.T) {

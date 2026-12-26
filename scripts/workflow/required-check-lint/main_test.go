@@ -561,14 +561,16 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "（実際: [ci-gate, build]）")
 		})
 
-		t.Run("線の役割の ruleset のファイルが無ければ、そのファイルの違反として落ちる", func(t *testing.T) {
-			t.Parallel()
-			root := writeFixture(t, treeWith(map[string]string{"rulesets/hotfix.json": ""}))
-			var out bytes.Buffer
-			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "1 件の不整合")
-			assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", "hotfix.json")+"\n")
-		})
+		for _, name := range []string{"release.json", "hotfix.json"} {
+			t.Run("線の役割の ruleset の "+name+" が無ければ、そのファイルの違反として落ちる", func(t *testing.T) {
+				t.Parallel()
+				root := writeFixture(t, treeWith(map[string]string{"rulesets/" + name: ""}))
+				var out bytes.Buffer
+				require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
+				assert.Contains(t, out.String(), "1 件の不整合")
+				assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", name)+"\n")
+			})
+		}
 
 		t.Run("線の役割にもデプロイブランチにも無い名前の ruleset があれば落ちる", func(t *testing.T) {
 			t.Parallel()

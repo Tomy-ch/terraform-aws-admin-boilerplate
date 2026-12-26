@@ -151,6 +151,15 @@ func TestReadDir(t *testing.T) {
 		assert.ErrorContains(t, err, "hotfix.json")
 	})
 
+	t.Run("一覧に載るが開けない ruleset が1つでもあれば読めない", func(t *testing.T) {
+		t.Parallel()
+
+		dir := build(t, map[string]string{"release.json": required("ci-gate")})
+		require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "admin.json")))
+		_, err := ReadDir(dir)
+		require.ErrorIs(t, err, ErrRead)
+	})
+
 	t.Run("空のディレクトリは0件のエラー", func(t *testing.T) {
 		t.Parallel()
 

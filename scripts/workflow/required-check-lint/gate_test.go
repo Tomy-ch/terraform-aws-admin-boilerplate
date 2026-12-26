@@ -1465,7 +1465,7 @@ func Test_targetOf(t *testing.T) {
 		t.Run(file+" の対象を返す", func(t *testing.T) {
 			t.Parallel()
 			got, ok := targetOf(file, b)
-			require.True(t, ok)
+			assert.True(t, ok)
 			assert.Equal(t, want, got)
 		})
 	}

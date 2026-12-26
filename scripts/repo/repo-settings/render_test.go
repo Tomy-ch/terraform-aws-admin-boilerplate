@@ -267,7 +267,9 @@ func Test_verifyRegions(t *testing.T) {
 		checks  []statusCheck
 		want    string
 	}{
-		"対象の先頭が同じでも件数が違えば": {mainFixture, []string{"refs/heads/main", "refs/heads/x"}, checks, "書き換えた include"},
+		"余分な対象があれば":                {mustReplace(t, mainFixture, `"refs/heads/main"`, `"refs/heads/main", "refs/heads/x"`), include, checks, "書き換えた include"},
+		"required の一覧が配列でなければ":     {`{"conditions": {"ref_name": {"include": ["refs/heads/main"]}}, "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": {}}}]}`, include, checks, "書き換えた内容"},
+		"対象の先頭が同じでも件数が違えば":         {mainFixture, []string{"refs/heads/main", "refs/heads/x"}, checks, "書き換えた include"},
 		"対象が違えば":                   {mainFixture, []string{"refs/heads/new"}, checks, "書き換えた include"},
 		"required の件数が違えば":         {mainFixture, include, checks[:3], "書き換えた required"},
 		"required の順が違えば":          {mainFixture, include, []statusCheck{checks[1], checks[0], checks[2], checks[3]}, "書き換えた required"},
