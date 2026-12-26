@@ -1,8 +1,7 @@
 # What is specific to this repository (cluster)
 
-The three cluster skills and their common references point here by section name. Every repository that uses them has a file
-with the same section names. A section with nothing to add says `無し`. The rules themselves stay with the documents that own
-them; this file only says which command, path or document plays each part here.
+The three cluster skills and their references point here by section name. A section with nothing to add says `無し`. The rules
+themselves stay with the documents that own them; this file only says which command, path or document plays each part here.
 
 ## Names
 
@@ -13,11 +12,10 @@ them; this file only says which command, path or document plays each part here.
 | Protected branch patterns | `.github/settings/branches.json` |
 | Rulesets | `.github/settings/rulesets/common.json`: the merge method is merge only; a push dismisses approvals. A PR that changes a path with a code owner (`.github/CODEOWNERS`), such as a Dependabot PR on a pin file, can wait for that approval, which the owner gives; see on each PR whether it does. `.github/settings/rulesets/lines.json`: a release line does not require an up-to-date branch |
 | Commit message check | `commitlint.config.js` |
-| Whether the common files are edited here | Yes. The other repositories receive them as they are |
 
 ## AGENTS.md sections
 
-The names the common files use are the headings of `AGENTS.md` here: *Where you may stop* (with *Stop points*, *Trip-wires* and
+The names the three cluster skills and their references use are the headings of `AGENTS.md` here: *Where you may stop* (with *Stop points*, *Trip-wires* and
 *Everything else*), *What to recommend*, *Review arrangement* (with *A response to review is itself unreviewed*), *Commands to use*, *Git conventions*, *Language* and
 *Protected documents*.
 

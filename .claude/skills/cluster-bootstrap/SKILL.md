@@ -234,7 +234,7 @@ change — only who answers, and when, changes.
 | `/settle-comments`, confirming the scope | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
 
-- The first column names a step by what it does, because step numbers differ between repositories.
+- The first column names a step by what it does.
 - The rows of `local.md` *Rows added to the standing answers* are part of this table. A row there can also turn on a stricter
   rule for publishing, the merge, the choice of reviews, plans, the delegation or closing issues. `.claude/skills/cluster-bootstrap/references/stricter-rules.md`
   says what each one changes.
