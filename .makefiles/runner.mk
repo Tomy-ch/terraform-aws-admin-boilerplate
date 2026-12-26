@@ -32,13 +32,12 @@ else
 # イメージの install 群を賄えず 403 になる。token は build の secret に限り、起動したコンテナの道具には見せない。
 HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
 # 生成物をホストの所有者で書き出すため uid/gid を渡す（root で書くと本人が消せない）。
-# 起動の前にイメージを組み直す。run はイメージが在ると組み直さないので、Dockerfile か mise.toml を変えた後も
-# 前のイメージで走り、前のイメージに無い置き場へ名前付きの volume を付けると、volume は root の 755 で作られて書けない。
-# host(toolchain/compose-run): docker — ツールランナーのイメージを docker compose で組んでから、その service で道具を起動する
+# イメージは入力（Dockerfile と、それが写すファイル）のハッシュを名前に持つので、入力を変えれば別のイメージで走る。
+# host(toolchain/compose-run): docker — ツールランナーのイメージが無ければ組み、その service で道具を起動する
 COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) \
 	RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
 	$(HOST_GITHUB_TOKEN) \
-	$(call RUN_SCRIPT_HOST_ARGS,toolchain/compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
+	$(call RUN_SCRIPT_HOST_ARGS,toolchain/compose-run) run $(1)
 GO_TOOL = $(call COMPOSE_RUN,go_tool_runner)
 SCRIPT_RUN_DIR = $(SCRIPT_BIN)/runner
 NODE_TOOL = $(call COMPOSE_RUN,node_tool_runner)
@@ -128,3 +127,9 @@ RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN)
 ## literal_value は、変数 $(1) の値を返す。コマンドラインと環境から来た値は make に展開させず字面のまま返す
 ## （ref の名前は $ を含みうる）。Makefile の中の既定は展開する。
 literal_value = $(if $(filter command environment,$(firstword $(origin $(1)))),$(value $(1)),$($(1)))
+
+.PHONY: tool-image-prune ## 14日使われていないツールランナーの共有のイメージを消す（使用中のものと、起動の記録が無いものは残す）
+
+# host(toolchain/compose-run): docker — ホストの docker が持つイメージを消す
+tool-image-prune:
+	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,prune)

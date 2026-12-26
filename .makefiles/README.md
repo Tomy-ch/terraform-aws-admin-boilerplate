@@ -769,6 +769,7 @@ PATH="$d:$PATH" make mise-lock' _ <版> <OS>-<arch>
 | `pin-mise-check` | Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI用） |
 | `pin-mise-resolve` | mise.toml の min_version の mise 本体の版と配布物の sha256 を Dockerfile と setup-mise へ書く |
 | `setup-host-tools-install` | ホストで実行する道具を mise.toml の版で導入 |
+| `tool-image-prune` | 14日使われていないツールランナーの共有のイメージを消す（使用中のものと、起動の記録が無いものは残す） |
 | `versions-apply` | mise.toml の版を Dockerfile / go.mod の写しへ反映 |
 | `versions-check` | 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI用） |
 

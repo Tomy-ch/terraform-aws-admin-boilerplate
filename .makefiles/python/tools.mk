@@ -26,12 +26,14 @@ graphify-update:
 	@$(PY_TOOL) graphify extract . --code-only --out tmp/graphify
 
 ## py-lock-check は lockfile の形と窓までしか見ない。配布物のハッシュの照合は、同期したときにだけ走る。
-## キャッシュした層では同期が走らないので --no-cache で組む。
+## キャッシュした層では同期が走らないので、層の cache を使わずに組む。渡す文脈は、ツールランナーの起動と同じ読み取りが
+## 選んだファイルだけである。
 ## 組んだイメージで git を起動する。graphify は git が無いと黙って別の選び方へ退くので、ここで落とす。起動するのは
 ## タグではなく、この build が書いたイメージの ID である（別の作業ツリーの build がタグを付け替えても、別のイメージを見ない）。
+# host(toolchain/compose-run): docker — ツールランナーの起動と同じ文脈で、イメージを組む
 python-tools-image-check:
 	@mkdir -p tmp
-	@docker build --no-cache --target python_tools -f docker/tools/Dockerfile -t python-tools-image-check --iidfile tmp/python-tools-image-check.iid .
+	@$(call RUN_SCRIPT_HOST,toolchain/compose-run,check-build -tag python-tools-image-check -iidfile tmp/python-tools-image-check.iid python_tool_runner)
 	@docker run --rm "$$(sed -n 1p tmp/python-tools-image-check.iid)" git --version
 
 ## Q と GRAPH は空白や $ を含みうるので、make にも sh -c の本文にも展開させず、環境から引数として渡す（versions.mk の BASE と同じ）。

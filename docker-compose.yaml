@@ -5,11 +5,15 @@
 #
 # terraform 本体はここに居ない（ADR-0503 決定5、docker/tools/README.md）。
 
+# ツールランナー（*_tool_runner）のイメージは make が用意する。scripts/toolchain/compose-run が build の宣言を読み、入力の
+# ハッシュを名前に持つイメージを組んで、上書きのファイルで渡す。compose だけで起動すると、古い入力のイメージで黙って
+# 走りうるので、context に在らない場所を書いて落とす。
 services:
   # 運用機構（scripts/）と、workflow・シェル・Terraform・コンテナ定義の検査（ADR-0503 決定6）。
   go_tool_runner:
+    pull_policy: build
     build:
-      context: .
+      context: ./tmp/run-via-make
       dockerfile: docker/tools/Dockerfile
       target: go_tools
       secrets:
@@ -42,8 +46,9 @@ services:
     init: true
 
   node_tool_runner:
+    pull_policy: build
     build:
-      context: .
+      context: ./tmp/run-via-make
       dockerfile: docker/tools/Dockerfile
       target: node_tools
     user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
@@ -58,8 +63,9 @@ services:
     init: true
 
   python_tool_runner:
+    pull_policy: build
     build:
-      context: .
+      context: ./tmp/run-via-make
       dockerfile: docker/tools/Dockerfile
       target: python_tools
     user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
