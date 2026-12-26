@@ -323,7 +323,7 @@ func Test_runCheckBuild(t *testing.T) {
 		_, err := run(context.Background(), []string{"check-build", "-target", "go_tools", "-tag", "t", "go_tool_runner"}, newDeps(t, f, &fakeClock{}))
 
 		require.NoError(t, err)
-		assert.Contains(t, strings.Join(f.envs[stepBuild], "\n"), "GITHUB_TOKEN=")
+		assert.Contains(t, f.envs[stepBuild], "GITHUB_TOKEN=t1")
 	})
 
 	t.Run("service が別の段を組むなら、組まずに落とす", func(t *testing.T) {
@@ -422,7 +422,9 @@ func Test_ensureImage(t *testing.T) {
 		_, err := ensureImage(context.Background(), st, img, d)
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{"PATH=/bin", "RUNNER_UID=501"}, f.envs[stepInspect])
+		got := strings.Join(f.envs[stepInspect], "\n")
+		assert.Contains(t, got, "PATH=/bin")
+		assert.NotContains(t, got, "TOKEN=", "組み立ての前と後の、どの問い合わせにも渡さない")
 	})
 
 	t.Run("在れば、別の組み立てが錠を持っていても待たない", func(t *testing.T) {
@@ -514,7 +516,7 @@ func Test_ensureImage(t *testing.T) {
 		// 継がないと、この process だけが落ちたときに、子の組み立ての途中で錠が外れる。
 		end := filepath.Join(t.TempDir(), "end")
 		t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
-		f := &fakeDocker{appear: true, build: "(while [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
+		f := &fakeDocker{appear: true, build: "(while [ -d '" + filepath.Dir(end) + "' ] && [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
 		d, img, st := setup(t, f)
 
 		_, err := ensureImage(context.Background(), st, img, d)
@@ -715,7 +717,7 @@ func Test_runPrune(t *testing.T) {
 		t.Parallel()
 		end := filepath.Join(t.TempDir(), "end")
 		t.Cleanup(func() { _ = os.WriteFile(end, nil, 0o600) }) // 途中で落ちても、待つ子孫を残さない
-		f := &fakeDocker{remove: "(while [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
+		f := &fakeDocker{remove: "(while [ -d '" + filepath.Dir(end) + "' ] && [ ! -e '" + end + "' ]; do sleep 0.02; done) >/dev/null 2>&1 &"}
 		d, use := used(t, f, pruneAfter)
 
 		_, err := run(context.Background(), []string{"prune"}, d)
@@ -882,6 +884,16 @@ func Test_resolveImage(t *testing.T) {
 		write(t, d.root, composeFile, strings.ReplaceAll(testCompose, "environment: GITHUB_TOKEN", "environment: OTHER_TOKEN"))
 
 		assert.NotEqual(t, before, resolved(t, d).key)
+	})
+
+	t.Run("token の値が変わっても、名前は変わらない", func(t *testing.T) {
+		t.Parallel()
+		d := newDeps(t, &fakeDocker{}, &fakeClock{})
+		before := resolved(t, d).key
+
+		d.environ = func() []string { return []string{"GITHUB_TOKEN=other"} }
+
+		assert.Equal(t, before, resolved(t, d).key)
 	})
 
 	t.Run("文脈の tar には、ハッシュに入れた Dockerfile と全てのファイルが同じ中身で入る", func(t *testing.T) {

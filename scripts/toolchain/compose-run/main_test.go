@@ -93,7 +93,7 @@ func (f *fakeDocker) tool(ctx context.Context, _ string, env []string, step stri
 	if f.envs == nil {
 		f.envs = map[string][]string{}
 	}
-	f.envs[step] = env
+	f.envs[step] = append(f.envs[step], env...)
 	if f.onStep != nil {
 		f.onStep(step)
 	}
