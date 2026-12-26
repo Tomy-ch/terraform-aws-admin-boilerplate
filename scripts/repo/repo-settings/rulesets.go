@@ -1,34 +1,30 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
-	"path"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
 
+	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
 	"scripts/lib/xerrors"
 )
 
-// 役割ごとの ruleset の宣言の置き場（ADR-0603 決定35）。生成する範囲は .github/settings/README.md の rulesets/ 節。
-const (
-	rulesetsDir       = ".github/settings/rulesets"
-	commonRulesetFile = rulesetsDir + "/common.json"
-	linesRulesetFile  = rulesetsDir + "/lines.json"
-	deployRulesetStem = "deploy-"
-)
+// rulesetsDir は、ruleset の宣言の置き場。保護対象の種類（線の役割とデプロイブランチ）ごとに `<種類>.json` を1つ持つ
+// （ADR-0603 決定35）。生成する範囲は .github/settings/README.md の rulesets/ 節。
+const rulesetsDir = ".github/settings/rulesets"
 
-// ruleset の役割。役割が、Static Analysis で課す規則と include の生成の仕方を決める。
+// ruleset の対象の区分。Static Analysis で値の違う規則を分ける。
 const (
-	roleCommon = "common"
-	roleLines  = "lines"
+	roleLine   = "line"
 	roleDeploy = "deploy"
 )
+
+// contextGate は、線の ruleset が required とする gate の context（ADR-0603 決定35）。
+const contextGate = "ci-gate"
 
 // env を持つデプロイブランチの ruleset が、plan の前と後に required とする context（ADR-0603 決定31・37）。
 // contextDeploySource は出所の検査の context の接頭辞で、required とするのは宛先ごとの名前（[deploySourceContext]）
@@ -43,63 +39,119 @@ const (
 func deploySourceContext(env string) string { return contextDeploySource + "-" + env }
 
 var (
-	errStaleRuleset  = xerrors.New("宣言に無い ruleset のファイルがあります。消える ruleset の宣言なので、ファイルを消してください")
-	errDeployRuleset = xerrors.New("デプロイブランチの ruleset を組めません")
+	errStaleRuleset   = xerrors.New("宣言に無い ruleset のファイルがあります。消える ruleset の宣言なので、ファイルを消してください")
+	errMissingRuleset = xerrors.New("ruleset の宣言がありません。同じ区分（線かデプロイブランチ）のファイルを写し、name をファイル名に直してから、make repo-settings-apply で対象と required を生成してください")
+	errRulesetSpec    = xerrors.New("ruleset の宣言の対象と required を組めません")
 )
 
-// rulesetSpec は ruleset の宣言1件の置き場と役割。name はファイル名から .json を除いたもので、宣言の name と等しい。
+// rulesetSpec は、branches.json と checks.json が求める ruleset の宣言1件。name はファイル名から .json を除いたもので、
+// 宣言の name と等しい。include と contexts は、生成する区間の値。
 type rulesetSpec struct {
-	path string
-	name string
-	role string
+	path     string
+	name     string
+	role     string
+	include  string
+	contexts []string
 }
 
-func specFor(file, role string) rulesetSpec {
-	return rulesetSpec{path: file, name: strings.TrimSuffix(path.Base(file), ".json"), role: role}
-}
+func rulesetFile(name string) string { return rulesetsDir + "/" + name + ".json" }
 
-// rulesetDecl は、ruleset の宣言1件の、ファイルの今の内容と生成し直した内容。current が nil ならファイルが無い。
+// rulesetDecl は、ruleset の宣言1件の、ファイルの今の内容と、生成する区間を置き換えた内容。
 type rulesetDecl struct {
 	spec     rulesetSpec
 	current  []byte
 	rendered []byte
 }
 
-// readRulesets は ruleset の宣言をすべて読み、検証し、生成し直します。順は common、lines、デプロイブランチの宣言の順の
-// deploy-* です。書き込みはしません。
+// readRulesets は ruleset の宣言をすべて読み、検証し、生成する区間を組み直します。順は [rulesetSpecs] のとおりです。
+// 書き込みはしません。
 func readRulesets(root string, b branches) ([]rulesetDecl, error) {
 	checks, err := readChecks(root)
 	if err != nil {
 		return nil, err
 	}
-	var out []rulesetDecl
-	for _, s := range []struct {
-		spec     rulesetSpec
-		includes []string
-	}{
-		{specFor(commonRulesetFile, roleCommon), rulesetIncludes(b)},
-		{specFor(linesRulesetFile, roleLines), linesIncludes(b)},
-	} {
-		src, err := os.ReadFile(filepath.Clean(filepath.Join(root, s.spec.path)))
-		if err != nil {
-			return nil, xerrors.Wrapf(err, readFailedFormat, s.spec.path)
-		}
-		d, err := renderAuthored(s.spec, src, s.includes)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	deploys, err := deployRulesets(root, b, checks)
+	specs, err := rulesetSpecs(b, checks)
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, deploys...)
-	if err := checkStaleRulesets(root, out); err != nil {
+	sources, err := readRulesetSources(root, specs)
+	if err != nil {
 		return nil, err
+	}
+	if err := checkStaleRulesets(root, specs); err != nil {
+		return nil, err
+	}
+	out := make([]rulesetDecl, 0, len(specs))
+	for i, spec := range specs {
+		d, err := renderRuleset(spec, sources[i])
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s", spec.path)
+		}
+		out = append(out, d)
 	}
 	if err := checkCoverage(out, rulesetIncludes(b)); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// rulesetSpecs は、保護対象の種類ごとの ruleset を、線の役割、デプロイブランチの宣言の順に返します。線の役割と同じ名前の
+// デプロイブランチは、ファイルが1つに重なるので拒みます。
+func rulesetSpecs(b branches, checks checksdecl.Decl) ([]rulesetSpec, error) {
+	if err := checkPlanEnvs(b, checks); err != nil {
+		return nil, err
+	}
+	var out []rulesetSpec
+	seen := map[string]bool{}
+	for _, role := range branchdecl.Roles() {
+		prefix, _ := b.Lines.Prefix(role)
+		out = append(out, rulesetSpec{path: rulesetFile(role), name: role, role: roleLine, include: lineInclude(prefix), contexts: []string{contextGate}})
+		seen[role] = true
+	}
+	for _, d := range b.Deploy {
+		if seen[d.Branch] {
+			return nil, xerrors.Wrapf(errRulesetSpec, "%s のデプロイブランチ %q が線の役割と同じ名前で、ruleset のファイルが重なります", branchesFile, d.Branch)
+		}
+		contexts, err := deployContexts(d.Env, checks)
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s", rulesetFile(d.Branch))
+		}
+		out = append(out, rulesetSpec{path: rulesetFile(d.Branch), name: d.Branch, role: roleDeploy, include: deployInclude(d.Branch), contexts: contexts})
+	}
+	return out, nil
+}
+
+// checkPlanEnvs は、checks.json の plan_env がどれもデプロイブランチの env であることを確かめます —— ほかの env の plan は
+// どこでも required にならない。
+func checkPlanEnvs(b branches, checks checksdecl.Decl) error {
+	for _, c := range checks.Checks {
+		if c.PlanEnv == "" {
+			continue
+		}
+		if _, ok := b.DeployForEnv(c.PlanEnv); !ok {
+			return xerrors.Wrapf(errRulesetSpec, "%s の %s の plan_env %q の env を持つデプロイブランチがありません", checksdecl.File, c.Name, c.PlanEnv)
+		}
+	}
+	return nil
+}
+
+// readRulesetSources は、specs のファイルの内容を specs の順に返します。無いファイルは、すべてを名指して
+// [errMissingRuleset] にします。
+func readRulesetSources(root string, specs []rulesetSpec) ([][]byte, error) {
+	out := make([][]byte, 0, len(specs))
+	var missing []string
+	for _, s := range specs {
+		src, err := os.ReadFile(filepath.Clean(filepath.Join(root, s.path)))
+		switch {
+		case xerrors.Is(err, os.ErrNotExist):
+			missing = append(missing, s.path)
+		case err != nil:
+			return nil, xerrors.Wrapf(err, readFailedFormat, s.path)
+		}
+		out = append(out, src)
+	}
+	if len(missing) > 0 {
+		return nil, xerrors.Wrapf(errMissingRuleset, "%s", strings.Join(missing, ", "))
 	}
 	return out, nil
 }
@@ -116,67 +168,24 @@ func readChecks(root string) (checksdecl.Decl, error) {
 	return checks, nil
 }
 
-// renderAuthored は人が書く宣言を検証し、include の区間を includes で生成し直します。
-func renderAuthored(spec rulesetSpec, src []byte, includes []string) (rulesetDecl, error) {
+// renderRuleset は宣言を検証し、対象と required の context の一覧を spec の値で組み直します。
+func renderRuleset(spec rulesetSpec, src []byte) (rulesetDecl, error) {
 	if err := checkRuleset(src, spec); err != nil {
-		return rulesetDecl{}, xerrors.Wrapf(err, "%s", spec.path)
+		return rulesetDecl{}, err
 	}
-	rendered, err := renderInclude(src, includes)
+	include, checks := []string{spec.include}, statusChecks(spec.contexts)
+	rendered, err := renderRegion(src, includePath, include)
 	if err != nil {
-		return rulesetDecl{}, xerrors.Wrapf(err, "%s", spec.path)
+		return rulesetDecl{}, err
 	}
-	if err := verifyInclude(rendered, includes); err != nil {
-		return rulesetDecl{}, xerrors.Wrapf(err, "%s", spec.path)
+	rendered, err = renderRegion(rendered, contextsPath, checks)
+	if err != nil {
+		return rulesetDecl{}, err
+	}
+	if err := verifyRegions(rendered, include, checks); err != nil {
+		return rulesetDecl{}, err
 	}
 	return rulesetDecl{spec: spec, current: src, rendered: rendered}, nil
-}
-
-// linesIncludes は、線の ruleset の include を返します。対象は各線だけで、デプロイブランチは含めない（ADR-0603 決定35・36）。
-// 順は rulesetIncludes と揃える。
-func linesIncludes(b branches) []string {
-	out := make([]string, 0, len(b.Lines.Prefixes()))
-	for _, prefix := range b.Lines.Prefixes() {
-		out = append(out, "refs/heads/"+prefix+"**/*")
-	}
-	return out
-}
-
-// deployRulesets は、env を持つデプロイブランチごとの ruleset を生成し、今のファイルの内容と並べます。checks.json の
-// plan_env が、env を持つデプロイブランチの無い env を名指していれば失敗します —— その plan はどこでも required に
-// ならない。
-func deployRulesets(root string, b branches, checks checksdecl.Decl) ([]rulesetDecl, error) {
-	for _, c := range checks.Checks {
-		if c.PlanEnv == "" {
-			continue
-		}
-		if _, ok := b.DeployForEnv(c.PlanEnv); !ok {
-			return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s の plan_env %q の env を持つデプロイブランチがありません", checksdecl.File, c.Name, c.PlanEnv)
-		}
-	}
-	var out []rulesetDecl
-	for _, d := range b.Deploy {
-		if d.Env == "" {
-			continue
-		}
-		spec := specFor(rulesetsDir+"/"+deployRulesetStem+d.Branch+".json", roleDeploy)
-		contexts, err := deployContexts(d.Env, checks)
-		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s", spec.path)
-		}
-		rendered, err := renderDeployRuleset(spec.name, d.Branch, contexts)
-		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s", spec.path)
-		}
-		if err := checkRuleset(rendered, spec); err != nil {
-			return nil, xerrors.Wrapf(err, "%s", spec.path)
-		}
-		current, err := os.ReadFile(filepath.Clean(filepath.Join(root, spec.path)))
-		if err != nil && !xerrors.Is(err, os.ErrNotExist) {
-			return nil, xerrors.Wrapf(err, readFailedFormat, spec.path)
-		}
-		out = append(out, rulesetDecl{spec: spec, current: current, rendered: rendered})
-	}
-	return out, nil
 }
 
 // deployContexts は、env のデプロイブランチの ruleset が required とする context を、その宛先の決定31 の検査、
@@ -189,9 +198,9 @@ func deployContexts(env string, checks checksdecl.Decl) ([]string, error) {
 		for _, ctx := range c.Contexts {
 			switch prev, ok := owner[ctx]; {
 			case ctx == contextDeploySource || strings.HasPrefix(ctx, contextDeploySource+"-") || ctx == contextLineGate:
-				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s の context %q は、デプロイブランチの ruleset が別に required とする名前か、出所の検査の名前（%s で始まる）です", checksdecl.File, c.Name, ctx, contextDeploySource)
+				return nil, xerrors.Wrapf(errRulesetSpec, "%s の %s の context %q は、デプロイブランチの ruleset が別に required とする名前か、出所の検査の名前（%s で始まる）です", checksdecl.File, c.Name, ctx, contextDeploySource)
 			case ok && prev != c.Name:
-				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s と %s が同じ context %q を名指しています", checksdecl.File, prev, c.Name, ctx)
+				return nil, xerrors.Wrapf(errRulesetSpec, "%s の %s と %s が同じ context %q を名指しています", checksdecl.File, prev, c.Name, ctx)
 			}
 			owner[ctx] = c.Name
 		}
@@ -205,64 +214,26 @@ func deployContexts(env string, checks checksdecl.Decl) ([]string, error) {
 	return append(out, contextLineGate), nil
 }
 
-// deployRulesetBody は deploy-<branch>.json の形。キーの順は人が書く宣言と揃える。
-type deployRulesetBody struct {
-	Name        string `json:"name"`
-	Target      string `json:"target"`
-	SourceType  string `json:"source_type"`
-	Enforcement string `json:"enforcement"`
-	Conditions  struct {
-		RefName struct {
-			Exclude []string `json:"exclude"`
-			Include []string `json:"include"`
-		} `json:"ref_name"`
-	} `json:"conditions"`
-	Rules        []deployRule `json:"rules"`
-	BypassActors []any        `json:"bypass_actors"`
-}
-
-type deployRule struct {
-	Type       string             `json:"type"`
-	Parameters statusChecksParams `json:"parameters"`
-}
-
-type statusChecksParams struct {
-	Strict               bool          `json:"strict_required_status_checks_policy"`
-	DoNotEnforceOnCreate bool          `json:"do_not_enforce_on_create"`
-	Checks               []statusCheck `json:"required_status_checks"`
-}
-
+// statusCheck は、required の context 1件と、その報告元の app。
 type statusCheck struct {
 	Context       string `json:"context"`
 	IntegrationID int    `json:"integration_id"`
 }
 
-// renderDeployRuleset は、branch だけを対象に contexts を required とする ruleset の宣言を返します。2つの空白で
-// 字下げし、末尾に改行を置きます。
-func renderDeployRuleset(name, branch string, contexts []string) ([]byte, error) {
-	body := deployRulesetBody{Name: name, Target: "branch", SourceType: "Repository", Enforcement: "active", BypassActors: []any{}}
-	body.Conditions.RefName.Exclude = []string{}
-	body.Conditions.RefName.Include = []string{"refs/heads/" + branch}
-	params := statusChecksParams{Checks: make([]statusCheck, 0, len(contexts))}
+// statusChecks は、contexts を GitHub Actions の報告に限って required とする一覧（ADR-0603 決定34）を返します。
+func statusChecks(contexts []string) []statusCheck {
+	out := make([]statusCheck, 0, len(contexts))
 	for _, c := range contexts {
-		params.Checks = append(params.Checks, statusCheck{Context: c, IntegrationID: githubActionsAppID})
+		out = append(out, statusCheck{Context: c, IntegrationID: githubActionsAppID})
 	}
-	body.Rules = []deployRule{{Type: "required_status_checks", Parameters: params}}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(body); err != nil {
-		return nil, xerrors.Wrapf(errDeployRuleset, "%s の生成: %v", name, err)
-	}
-	return buf.Bytes(), nil
+	return out
 }
 
 // checkStaleRulesets は、rulesets/ にある .json が宣言の ruleset のファイルだけであることを確かめます。
-func checkStaleRulesets(root string, decls []rulesetDecl) error {
+func checkStaleRulesets(root string, specs []rulesetSpec) error {
 	declared := map[string]bool{}
-	for _, d := range decls {
-		declared[d.spec.path] = true
+	for _, s := range specs {
+		declared[s.path] = true
 	}
 	entries, err := os.ReadDir(filepath.Join(root, rulesetsDir))
 	if err != nil {
@@ -281,40 +252,26 @@ func checkStaleRulesets(root string, decls []rulesetDecl) error {
 	return nil
 }
 
-// checkCoverage は、common の include が保護対象の全集合と一致し、ほかの ruleset の include がその内にあることを
-// 確かめます（ADR-0603 決定35）。生成し直した内容を、生成とは別の経路で読み直して比べる。
+// checkCoverage は、ruleset の対象が互いに重ならず、合わせると保護対象の全集合と一致することを確かめます
+// （ADR-0603 決定35）。組み直した内容を読み直し、対象を組む [rulesetSpecs] とは別に得た protected と比べる。
 func checkCoverage(decls []rulesetDecl, protected []string) error {
-	var common []string
-	found := false
-	others := map[string][]string{}
+	owner := map[string]string{}
+	var all []string
 	for _, d := range decls {
 		include, err := decodeInclude(d.rendered)
 		if err != nil {
 			return xerrors.Wrapf(err, "%s", d.spec.path)
 		}
-		if d.spec.role == roleCommon {
-			common, found = include, true
-			continue
-		}
-		others[d.spec.path] = include
-	}
-	if !found {
-		return xerrors.Wrap(errRulesetPolicy, "common の ruleset がありません")
-	}
-	if !reflect.DeepEqual(sortedCopy(common), sortedCopy(protected)) {
-		return xerrors.Wrapf(errRulesetPolicy, "%s の include が保護対象の全集合と一致しません", commonRulesetFile)
-	}
-	paths := make([]string, 0, len(others))
-	for p := range others {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		for _, ref := range others[p] {
-			if !slices.Contains(common, ref) {
-				return xerrors.Wrapf(errRulesetPolicy, "%s の include %s が %s の include にありません", p, ref, commonRulesetFile)
+		for _, ref := range include {
+			if prev, ok := owner[ref]; ok {
+				return xerrors.Wrapf(errRulesetPolicy, "%s と %s が同じ対象 %s を持ちます", prev, d.spec.path, ref)
 			}
+			owner[ref] = d.spec.path
+			all = append(all, ref)
 		}
+	}
+	if !slices.Equal(sortedCopy(all), sortedCopy(protected)) {
+		return xerrors.Wrapf(errRulesetPolicy, "%s の ruleset の対象を合わせたもの [%s] が、保護対象の全集合 [%s] と一致しません", rulesetsDir, strings.Join(all, ", "), strings.Join(protected, ", "))
 	}
 	return nil
 }
@@ -328,7 +285,7 @@ func decodeInclude(src []byte) ([]string, error) {
 		} `json:"conditions"`
 	}
 	if err := json.Unmarshal(src, &decl); err != nil {
-		return nil, xerrors.Wrapf(errInclude, "include の解釈: %v", err)
+		return nil, xerrors.Wrapf(errRegion, "include の解釈: %v", err)
 	}
 	return decl.Conditions.RefName.Include, nil
 }
@@ -337,4 +294,26 @@ func sortedCopy(s []string) []string {
 	out := append([]string{}, s...)
 	sort.Strings(out)
 	return out
+}
+
+// decodeStatusChecks は、required_status_checks のルールが持つ context の一覧を返します。
+func decodeStatusChecks(src []byte) ([]statusCheck, error) {
+	var decl struct {
+		Rules []struct {
+			Type       string `json:"type"`
+			Parameters struct {
+				Checks []statusCheck `json:"required_status_checks"`
+			} `json:"parameters"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(src, &decl); err != nil {
+		return nil, xerrors.Wrapf(errRegion, "required_status_checks の解釈: %v", err)
+	}
+	var out []statusCheck
+	for _, r := range decl.Rules {
+		if r.Type == ruleStatusChecks {
+			out = append(out, r.Parameters.Checks...)
+		}
+	}
+	return out, nil
 }

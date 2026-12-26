@@ -85,16 +85,15 @@ func TestReadDir(t *testing.T) {
 		t.Parallel()
 
 		dir := build(t, map[string]string{
-			"lines.json":  required("ci-gate"),
-			"common.json": deletion,
-			"deploy.json": required("deploy-source-check", "line-gate"),
+			"release.json": required("ci-gate"),
+			"admin.json":   required("deploy-source-check", "line-gate"),
 		})
 		got, err := ReadDir(dir)
 		require.NoError(t, err)
 		assert.Equal(t, []Context{
-			{Name: "deploy-source-check", File: filepath.Join(dir, "deploy.json")},
-			{Name: "line-gate", File: filepath.Join(dir, "deploy.json")},
-			{Name: "ci-gate", File: filepath.Join(dir, "lines.json")},
+			{Name: "deploy-source-check", File: filepath.Join(dir, "admin.json")},
+			{Name: "line-gate", File: filepath.Join(dir, "admin.json")},
+			{Name: "ci-gate", File: filepath.Join(dir, "release.json")},
 		}, got)
 	})
 
@@ -102,37 +101,38 @@ func TestReadDir(t *testing.T) {
 		t.Parallel()
 
 		dir := build(t, map[string]string{
-			"lines.json":     required("ci-gate"),
+			"release.json":   required("ci-gate"),
 			"README.md":      "nope",
 			"sub/other.json": required("other"),
 		})
 		got, err := ReadDir(dir)
 		require.NoError(t, err)
-		assert.Equal(t, []Context{{Name: "ci-gate", File: filepath.Join(dir, "lines.json")}}, got)
+		assert.Equal(t, []Context{{Name: "ci-gate", File: filepath.Join(dir, "release.json")}}, got)
 	})
 
 	t.Run(".json で終わる名前のディレクトリと、.json の後ろに続きのあるファイルは読まない", func(t *testing.T) {
 		t.Parallel()
 
 		dir := build(t, map[string]string{
-			"lines.json":        required("ci-gate"),
+			"release.json":      required("ci-gate"),
 			"x.json/other.json": required("other"),
-			"deploy.json.bak":   required("stale"),
-			"deploy.json~":      "nope",
+			"admin.json.bak":    required("stale"),
+			"admin.json~":       "nope",
 		})
 		got, err := ReadDir(dir)
 		require.NoError(t, err)
-		assert.Equal(t, []Context{{Name: "ci-gate", File: filepath.Join(dir, "lines.json")}}, got)
+		assert.Equal(t, []Context{{Name: "ci-gate", File: filepath.Join(dir, "release.json")}}, got)
 	})
 
 	for name, c := range map[string]struct {
 		files map[string]string
 		want  error
 	}{
-		"ruleset が1つも無ければ0件のエラー":              {map[string]string{"README.md": "x"}, ErrNone},
-		"どの ruleset も required を持たなければ0件のエラー": {map[string]string{"common.json": deletion}, ErrNone},
-		"解釈できない ruleset が1つでもあれば読めない":         {map[string]string{"lines.json": required("ci-gate"), "broken.json": "nope"}, ErrRead},
-		"context の空な ruleset が1つでもあれば読めない":    {map[string]string{"lines.json": required("ci-gate"), "deploy.json": required("")}, ErrRead},
+		"ruleset が1つも無ければ0件のエラー":                 {map[string]string{"README.md": "x"}, ErrNone},
+		"required を持たない ruleset が1つでもあれば0件のエラー":  {map[string]string{"release.json": required("ci-gate"), "hotfix.json": deletion}, ErrNone},
+		"required の一覧が空の ruleset が1つでもあれば0件のエラー": {map[string]string{"release.json": required("ci-gate"), "hotfix.json": required()}, ErrNone},
+		"解釈できない ruleset が1つでもあれば読めない":            {map[string]string{"release.json": required("ci-gate"), "broken.json": "nope"}, ErrRead},
+		"context の空な ruleset が1つでもあれば読めない":       {map[string]string{"release.json": required("ci-gate"), "admin.json": required("")}, ErrRead},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -141,6 +141,13 @@ func TestReadDir(t *testing.T) {
 			require.ErrorIs(t, err, c.want)
 		})
 	}
+
+	t.Run("required を持たない ruleset のファイルを名指す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := ReadDir(build(t, map[string]string{"release.json": required("ci-gate"), "hotfix.json": deletion}))
+		require.ErrorContains(t, err, "hotfix.json")
+	})
 
 	t.Run("空のディレクトリは0件のエラー", func(t *testing.T) {
 		t.Parallel()

@@ -61,15 +61,15 @@ jobs:
 
 // editorconfig-checker-enable
 
-// writeRepo は、common.json を common とし、ほかの ruleset の宣言を生成どおりに置いた宣言の一式を建てます。
-func writeRepo(t *testing.T, common string) string {
+// writeRepo は、release.json を release とし、ほかの ruleset の宣言を生成どおりに置いた宣言の一式を建てます。
+func writeRepo(t *testing.T, release string) string {
 	t.Helper()
 	root := t.TempDir()
 	writeFile(t, root, branchesFile, branchesFixture)
 	writeFile(t, root, environmentsFile, environmentsFixture)
-	writeFile(t, root, commonRulesetFile, common)
-	writeFile(t, root, linesRulesetFile, syncedLines)
-	writeFile(t, root, deployMainFile, deployMainFixture)
+	writeFile(t, root, releaseFile, release)
+	writeFile(t, root, hotfixFile, hotfixFixture)
+	writeFile(t, root, mainFile, mainFixture)
 	writeFile(t, root, checksdecl.File, checksFixture)
 	writeFile(t, root, vulnerabilityReportingFile, `{"enabled": true}`)
 	writeFile(t, root, dependabotFile, dependabotFixture)
@@ -90,15 +90,15 @@ func liveBody(t *testing.T, src string, id float64) string {
 	return string(body)
 }
 
-const liveRulesetList = `{"id": 7, "name": "common", "source_type": "Repository"}, {"id": 8, "name": "lines", "source_type": "Repository"}, {"id": 9, "name": "deploy-main", "source_type": "Repository"}`
+const liveRulesetList = `{"id": 7, "name": "release", "source_type": "Repository"}, {"id": 8, "name": "hotfix", "source_type": "Repository"}, {"id": 9, "name": "main", "source_type": "Repository"}`
 
 func liveRoutes(t *testing.T) map[string]fakeResponse {
 	t.Helper()
 	return map[string]fakeResponse{
 		rulesetListPath(1):                         ok("[" + liveRulesetList + "]"),
-		"GET /repos/o/r/rulesets/7":                ok(liveBody(t, syncedCommon, 7)),
-		"GET /repos/o/r/rulesets/8":                ok(liveBody(t, syncedLines, 8)),
-		"GET /repos/o/r/rulesets/9":                ok(liveBody(t, deployMainFixture, 9)),
+		"GET /repos/o/r/rulesets/7":                ok(liveBody(t, releaseFixture, 7)),
+		"GET /repos/o/r/rulesets/8":                ok(liveBody(t, hotfixFixture, 8)),
+		"GET /repos/o/r/rulesets/9":                ok(liveBody(t, mainFixture, 9)),
 		"GET /repos/o/r":                           ok(`{"visibility": "public", "owner": {"id": 42, "type": "User"}}`),
 		"GET " + vulnerabilityReportingPath("o/r"): ok(`{"enabled": true}`),
 		envListPath(1): ok(`{"total_count": 10, "environments": [
@@ -208,12 +208,9 @@ func Test_run(t *testing.T) {
 	})
 	t.Run("delete-ruleset は -repo と -name を受け付け、消すまで届く", func(t *testing.T) {
 		t.Parallel()
-		f, c := newFakeGitHub(t, map[string]fakeResponse{
-			rulesetListPath(1):              ok(`[{"id": 42, "name": "old", "source_type": "Repository"}]`),
-			"DELETE /repos/o/r/rulesets/42": {status: http.StatusNoContent},
-		})
+		f, c := newFakeGitHub(t, deleteRoutes(t))
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"delete-ruleset", "-repo=o/r", "-name=old"}, fixedWD(writeRepo(t, syncedCommon)), c, &out))
+		require.NoError(t, run([]string{"delete-ruleset", "-repo=o/r", "-name=old"}, fixedWD(writeRepo(t, releaseFixture)), c, &out))
 		require.Len(t, f.writes(), 1)
 		assert.Equal(t, http.MethodDelete, f.writes()[0].method)
 	})
@@ -271,7 +268,7 @@ func Test_run(t *testing.T) {
 
 	t.Run("source と deploy-branch を呼ぶ", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		var out bytes.Buffer
 		require.NoError(t, run([]string{"source", "-base", "release/v1"}, fixedWD(root), githubClient{}, &out))
 		assert.Contains(t, out.String(), "対象外")
@@ -281,7 +278,7 @@ func Test_run(t *testing.T) {
 	})
 	t.Run("source は -base-sha と -head-sha と -default を検査へ渡す", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		gitT(t, root, "init", "-q", "-b", "main")
 		gitT(t, root, "add", ".")
 		gitT(t, root, "commit", "-q", "-m", "base")
@@ -357,7 +354,7 @@ func Test_run(t *testing.T) {
 	for _, tc := range usageCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := run(tc.args, fixedWD(writeRepo(t, syncedCommon)), githubClient{}, &bytes.Buffer{})
+			err := run(tc.args, fixedWD(writeRepo(t, releaseFixture)), githubClient{}, &bytes.Buffer{})
 			require.ErrorIs(t, err, errUsage)
 		})
 	}
@@ -373,7 +370,7 @@ func Test_run(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f, c := newFakeGitHub(t, liveRoutes(t))
-			err := run(tc.args, fixedWD(writeRepo(t, syncedCommon)), c, &bytes.Buffer{})
+			err := run(tc.args, fixedWD(writeRepo(t, releaseFixture)), c, &bytes.Buffer{})
 			require.ErrorIs(t, err, errNoRepo)
 			assert.Empty(t, f.requests)
 		})
@@ -388,17 +385,17 @@ func Test_run(t *testing.T) {
 
 	t.Run("check と apply を呼ぶ", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		require.ErrorIs(t, run([]string{"check"}, fixedWD(root), githubClient{}, &bytes.Buffer{}), errRulesetDrift)
 		var out bytes.Buffer
 		require.NoError(t, run([]string{"apply"}, fixedWD(root), githubClient{}, &out))
-		assert.Contains(t, out.String(), commonRulesetFile+" を書き換えました")
+		assert.Contains(t, out.String(), releaseFile+" を書き換えました")
 		require.NoError(t, run([]string{"check"}, fixedWD(root), githubClient{}, &bytes.Buffer{}))
 	})
 
 	t.Run("check は、checks.json の自身の paths が読む入力を覆わなければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, checksdecl.File, strings.Replace(checksFixture,
 			`"name": "repo-settings-check", "workflow": "lint.yaml", "paths": []`,
 			`"name": "repo-settings-check", "workflow": "lint.yaml", "paths": [".github/settings/**"]`, 1))
@@ -411,7 +408,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"drift", "-repo=o/r"}, fixedWD(writeRepo(t, syncedCommon)), c, &out))
+		require.NoError(t, run([]string{"drift", "-repo=o/r"}, fixedWD(writeRepo(t, releaseFixture)), c, &out))
 		require.NotEmpty(t, f.requests)
 		assert.Equal(t, "/repos/o/r", f.requests[0].target)
 		assert.Equal(t, rulesetListPath(1), "GET "+f.requests[1].target)
@@ -422,7 +419,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))
 		c.token = ""
-		err := run([]string{"sync", "-repo=o/r", "-only", onlyRuleset}, fixedWD(writeRepo(t, syncedCommon)), c, &bytes.Buffer{})
+		err := run([]string{"sync", "-repo=o/r", "-only", onlyRuleset}, fixedWD(writeRepo(t, releaseFixture)), c, &bytes.Buffer{})
 		require.ErrorIs(t, err, errNoToken)
 		assert.Empty(t, f.requests)
 	})
@@ -431,7 +428,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		_, c := newFakeGitHub(t, liveRoutes(t))
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"sync", "-repo=o/r", "-only", onlyVulnerabilityReporting}, fixedWD(writeRepo(t, syncedCommon)), c, &out))
+		require.NoError(t, run([]string{"sync", "-repo=o/r", "-only", onlyVulnerabilityReporting}, fixedWD(writeRepo(t, releaseFixture)), c, &out))
 		assert.Equal(t, "✅ repo-settings: o/r の vulnerability-reporting へ送る要求はありません\n", out.String())
 	})
 
@@ -439,7 +436,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		_, c := newFakeGitHub(t, liveRoutes(t))
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"sync", "-repo=o/r", "-only", onlyEnvironments}, fixedWD(writeRepo(t, syncedCommon)), c, &out))
+		require.NoError(t, run([]string{"sync", "-repo=o/r", "-only", onlyEnvironments}, fixedWD(writeRepo(t, releaseFixture)), c, &out))
 		assert.Equal(t, "✅ repo-settings: o/r の environments へ送る要求はありません\n", out.String())
 	})
 }
@@ -449,17 +446,17 @@ func Test_readDeclarations(t *testing.T) {
 
 	t.Run("宣言を読み、include を生成し直す", func(t *testing.T) {
 		t.Parallel()
-		decl, err := readDeclarations(writeRepo(t, commonFixture))
+		decl, err := readDeclarations(writeRepo(t, staleRelease))
 		require.NoError(t, err)
 		assert.Equal(t, []string{"main"}, decl.branches.DeployNames())
 		assert.Len(t, decl.environments, 10)
 		assert.True(t, decl.vulnerabilityReporting)
 		require.Len(t, decl.rulesets, 3)
-		assert.Equal(t, commonRulesetFile, decl.rulesets[0].spec.path)
-		assert.Equal(t, commonFixture, string(decl.rulesets[0].current))
-		assert.Equal(t, syncedCommon, string(decl.rulesets[0].rendered))
-		assert.Equal(t, linesRulesetFile, decl.rulesets[1].spec.path)
-		assert.Equal(t, deployMainFile, decl.rulesets[2].spec.path)
+		assert.Equal(t, releaseFile, decl.rulesets[0].spec.path)
+		assert.Equal(t, staleRelease, string(decl.rulesets[0].current))
+		assert.Equal(t, releaseFixture, string(decl.rulesets[0].rendered))
+		assert.Equal(t, hotfixFile, decl.rulesets[1].spec.path)
+		assert.Equal(t, mainFile, decl.rulesets[2].spec.path)
 		assert.Len(t, decl.workflows, 1)
 		assert.Len(t, decl.sets, 1)
 		assert.Equal(t, 1, decl.marks)
@@ -507,11 +504,11 @@ func Test_readDeclarations(t *testing.T) {
 		{"labels.json が無ければ失敗する", func(root string) {
 			require.NoError(t, os.Remove(filepath.Join(root, labelsFile)))
 		}, os.ErrNotExist},
-		{"common.json が無ければ失敗する", func(root string) {
-			require.NoError(t, os.Remove(filepath.Join(root, commonRulesetFile)))
-		}, os.ErrNotExist},
-		{"common.json が ADR-0603 を満たさなければ失敗する", func(root string) {
-			writeFile(t, root, commonRulesetFile, strings.Replace(commonFixture, `"bypass_actors": []`, `"bypass_actors": [1]`, 1))
+		{"ruleset の宣言が無ければ失敗する", func(root string) {
+			require.NoError(t, os.Remove(filepath.Join(root, releaseFile)))
+		}, errMissingRuleset},
+		{"ruleset の宣言が ADR-0603 を満たさなければ失敗する", func(root string) {
+			writeFile(t, root, releaseFile, strings.Replace(staleRelease, `"bypass_actors": []`, `"bypass_actors": [1]`, 1))
 		}, errRulesetPolicy},
 		{"信頼条件の environment が宣言に揃っていなければ失敗する", func(root string) {
 			writeFile(t, root, "env/y/identity/main.tf", strings.Replace(identityRootFixture, `"x"`, `"y"`, 1))
@@ -544,13 +541,13 @@ func Test_readDeclarations(t *testing.T) {
 			writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\njobs:\n  a:\n    steps: []\n")
 		}, errBranchSet},
 		{"include を定められなければ失敗する", func(root string) {
-			writeFile(t, root, commonRulesetFile, strings.Replace(commonFixture, `"include"`, `"included"`, 1))
-		}, errInclude},
+			writeFile(t, root, releaseFile, strings.Replace(staleRelease, `"include"`, `"included"`, 1))
+		}, errRegion},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := writeRepo(t, commonFixture)
+			root := writeRepo(t, staleRelease)
 			tc.mutate(root)
 			_, err := readDeclarations(root)
 			require.ErrorIs(t, err, tc.wantErr)
@@ -566,7 +563,7 @@ func Test_readDeclarations(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			root := writeRepo(t, commonFixture)
+			root := writeRepo(t, staleRelease)
 			appendFile(t, root, c.file, c.body)
 			_, err := readDeclarations(root)
 			require.ErrorIs(t, err, errBranchSet)
@@ -580,13 +577,13 @@ func Test_loadDesired(t *testing.T) {
 
 	t.Run("宣言からあるべき実態を組む", func(t *testing.T) {
 		t.Parallel()
-		want, err := loadDesired(writeRepo(t, syncedCommon))
+		want, err := loadDesired(writeRepo(t, releaseFixture))
 		require.NoError(t, err)
 		names := make([]string, 0, len(want.Rulesets))
 		for _, r := range want.Rulesets {
 			names = append(names, r.Name)
 		}
-		assert.Equal(t, []string{"common", "lines", "deploy-main"}, names)
+		assert.Equal(t, []string{"release", "hotfix", "main"}, names)
 		assert.Equal(t, "refs/heads/main", want.Rulesets[2].Body["conditions"].(map[string]any)["ref_name"].(map[string]any)["include"].([]any)[0])
 		assert.Equal(t, []desiredEnv{
 			{Name: "x-plan", Patterns: []string{"main", "release/*", "hotfix/*", pullRequestRef}},
@@ -604,7 +601,7 @@ func Test_loadDesired(t *testing.T) {
 
 	t.Run("Private Vulnerability Reporting の宣言を渡す", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, vulnerabilityReportingFile, `{"enabled": false}`)
 		want, err := loadDesired(root)
 		require.NoError(t, err)
@@ -613,23 +610,23 @@ func Test_loadDesired(t *testing.T) {
 
 	t.Run("include がずれていれば失敗する", func(t *testing.T) {
 		t.Parallel()
-		_, err := loadDesired(writeRepo(t, commonFixture))
+		_, err := loadDesired(writeRepo(t, staleRelease))
 		require.ErrorIs(t, err, errRulesetDrift)
-		assert.ErrorContains(t, err, commonRulesetFile)
+		assert.ErrorContains(t, err, releaseFile)
 	})
 
-	t.Run("deploy-* が無ければ失敗する", func(t *testing.T) {
+	t.Run("ruleset の宣言が無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
-		require.NoError(t, os.Remove(filepath.Join(root, deployMainFile)))
+		root := writeRepo(t, releaseFixture)
+		require.NoError(t, os.Remove(filepath.Join(root, mainFile)))
 		_, err := loadDesired(root)
-		require.ErrorIs(t, err, errRulesetDrift)
-		assert.ErrorContains(t, err, deployMainFile)
+		require.ErrorIs(t, err, errMissingRuleset)
+		assert.ErrorContains(t, err, mainFile)
 	})
 
 	t.Run("宣言を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, branchesFile, `x`)
 		_, err := loadDesired(root)
 		require.ErrorIs(t, err, errDeclaration)
@@ -642,16 +639,16 @@ func Test_driftedRulesets(t *testing.T) {
 	t.Run("生成し直した内容が今の内容と異なるものを、宣言の順に返す", func(t *testing.T) {
 		t.Parallel()
 		decls := []rulesetDecl{
-			{spec: commonSpec, current: []byte("a"), rendered: []byte("b")},
-			{spec: linesSpec, current: []byte("a"), rendered: []byte("a")},
-			{spec: deploySpec, current: nil, rendered: []byte("a")},
+			{spec: releaseSpec, current: []byte("a"), rendered: []byte("b")},
+			{spec: hotfixSpec, current: []byte("a"), rendered: []byte("a")},
+			{spec: mainSpec, current: nil, rendered: []byte("a")},
 		}
-		assert.Equal(t, []string{commonRulesetFile, deployMainFile}, driftedRulesets(decls))
+		assert.Equal(t, []string{releaseFile, mainFile}, driftedRulesets(decls))
 	})
 
 	t.Run("ずれが無ければ空", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, driftedRulesets([]rulesetDecl{{spec: commonSpec, current: []byte("a"), rendered: []byte("a")}}))
+		assert.Empty(t, driftedRulesets([]rulesetDecl{{spec: releaseSpec, current: []byte("a"), rendered: []byte("a")}}))
 		assert.Empty(t, driftedRulesets(nil))
 	})
 }
@@ -661,19 +658,19 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("apply は include の区間を書き換える", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		var out bytes.Buffer
 		require.NoError(t, applyOrCheck(root, false, &out))
-		got, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		got, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, syncedCommon, string(got))
+		assert.Equal(t, releaseFixture, string(got))
 		assert.Contains(t, out.String(), "保護対象 3 件、ruleset 3 件、environment 10 件、Private Vulnerability Reporting の宣言（enabled=true）、apply の workflow 1 件")
-		assert.Contains(t, out.String(), commonRulesetFile+" を書き換えました")
+		assert.Contains(t, out.String(), releaseFile+" を書き換えました")
 	})
 
 	t.Run("apply は apply の workflow の起動条件を書き換える", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, ".github/workflows/apply.yaml", strings.Replace(applyWorkflowFixture, "      - main", "      - 'release/*'", 1))
 		var out bytes.Buffer
 		require.NoError(t, applyOrCheck(root, false, &out))
@@ -685,7 +682,7 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("check は起動条件のずれを報せ、書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		drifted := strings.Replace(applyWorkflowFixture, "      - main", "      - 'release/*'", 1)
 		writeFile(t, root, ".github/workflows/apply.yaml", drifted)
 		err := applyOrCheck(root, true, &bytes.Buffer{})
@@ -698,7 +695,7 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("apply は印 branch-set の行を生成し直して書き換える", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		synced, err := os.ReadFile(filepath.Join(root, ".github/workflows/lint.yaml"))
 		require.NoError(t, err)
 		writeFile(t, root, ".github/workflows/lint.yaml", strings.Replace(string(synced), "      - 'main'", "      - 'old'", 1))
@@ -713,7 +710,7 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("check は印 branch-set の行のずれを報せ、書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		synced, err := os.ReadFile(filepath.Join(root, ".github/workflows/lint.yaml"))
 		require.NoError(t, err)
 		drifted := strings.Replace(string(synced), "      - 'main'", "      - 'old'", 1)
@@ -728,14 +725,14 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("include と起動条件と印が同時にずれていれば、check は include を先に報せ、次に起動条件を報せる", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		writeFile(t, root, ".github/workflows/apply.yaml", strings.Replace(applyWorkflowFixture, "      - main", "      - 'release/*'", 1))
 		synced, err := os.ReadFile(filepath.Join(root, ".github/workflows/lint.yaml"))
 		require.NoError(t, err)
 		writeFile(t, root, ".github/workflows/lint.yaml", strings.Replace(string(synced), "      - 'main'", "      - 'old'", 1))
 		require.ErrorIs(t, applyOrCheck(root, true, &bytes.Buffer{}), errRulesetDrift)
 
-		writeFile(t, root, commonRulesetFile, syncedCommon)
+		writeFile(t, root, releaseFile, releaseFixture)
 		err = applyOrCheck(root, true, &bytes.Buffer{})
 		require.ErrorIs(t, err, errTriggerDrift)
 		assert.NotErrorIs(t, err, errSetDrift)
@@ -743,29 +740,29 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("include と起動条件が同時にずれていれば、apply は両方を書き換える", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		writeFile(t, root, ".github/workflows/apply.yaml", strings.Replace(applyWorkflowFixture, "      - main", "      - 'release/*'", 1))
 		var out bytes.Buffer
 		require.NoError(t, applyOrCheck(root, false, &out))
-		ruleset, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		ruleset, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, syncedCommon, string(ruleset))
+		assert.Equal(t, releaseFixture, string(ruleset))
 		wf, err := os.ReadFile(filepath.Join(root, ".github/workflows/apply.yaml"))
 		require.NoError(t, err)
 		assert.Equal(t, applyWorkflowFixture, string(wf))
-		assert.Contains(t, out.String(), commonRulesetFile)
+		assert.Contains(t, out.String(), releaseFile)
 		assert.Contains(t, out.String(), ".github/workflows/apply.yaml")
 	})
 
 	t.Run("include と起動条件が同時にずれていれば、check は include のずれを報せ、どちらも書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		drifted := strings.Replace(applyWorkflowFixture, "      - main", "      - 'release/*'", 1)
 		writeFile(t, root, ".github/workflows/apply.yaml", drifted)
 		require.ErrorIs(t, applyOrCheck(root, true, &bytes.Buffer{}), errRulesetDrift)
-		ruleset, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		ruleset, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, commonFixture, string(ruleset))
+		assert.Equal(t, staleRelease, string(ruleset))
 		wf, err := os.ReadFile(filepath.Join(root, ".github/workflows/apply.yaml"))
 		require.NoError(t, err)
 		assert.Equal(t, drifted, string(wf))
@@ -773,13 +770,13 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("workflow の起動条件を生成できなければ、apply は include のずれも書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		invalid := strings.Replace(applyWorkflowFixture, "    branches:\n      - main", "    branches: [main]", 1)
 		writeFile(t, root, ".github/workflows/apply.yaml", invalid)
 		require.ErrorIs(t, applyOrCheck(root, false, &bytes.Buffer{}), errTrigger)
-		ruleset, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		ruleset, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, commonFixture, string(ruleset))
+		assert.Equal(t, staleRelease, string(ruleset))
 		wf, err := os.ReadFile(filepath.Join(root, ".github/workflows/apply.yaml"))
 		require.NoError(t, err)
 		assert.Equal(t, invalid, string(wf))
@@ -787,8 +784,8 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("ずれが無ければ apply は何も書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
-		p := filepath.Join(root, commonRulesetFile)
+		root := writeRepo(t, releaseFixture)
+		p := filepath.Join(root, releaseFile)
 		before, err := os.Stat(p)
 		require.NoError(t, err)
 		var out bytes.Buffer
@@ -802,109 +799,120 @@ func Test_applyOrCheck(t *testing.T) {
 
 	t.Run("check はずれを報せ、書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		require.ErrorIs(t, applyOrCheck(root, true, &bytes.Buffer{}), errRulesetDrift)
-		got, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		got, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, commonFixture, string(got))
+		assert.Equal(t, staleRelease, string(got))
 	})
 
 	t.Run("宣言が不正なら apply は何も書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		writeFile(t, root, environmentsFile, `[]`)
 		require.ErrorIs(t, applyOrCheck(root, false, &bytes.Buffer{}), errEmptyDeclaration)
-		got, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		got, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, commonFixture, string(got))
+		assert.Equal(t, staleRelease, string(got))
 	})
 
 	t.Run("Private Vulnerability Reporting の宣言が不正なら apply は include の区間も書き換えない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		writeFile(t, root, vulnerabilityReportingFile, `{"enabled": null}`)
 		require.ErrorIs(t, applyOrCheck(root, false, &bytes.Buffer{}), errDeclaration)
-		got, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		got, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, commonFixture, string(got))
+		assert.Equal(t, staleRelease, string(got))
 	})
 
 	t.Run("Dependabot のラベルが labels.json に無ければ、apply は include の区間も起動条件も書き換えない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, commonFixture)
+		root := writeRepo(t, staleRelease)
 		drifted := strings.Replace(applyWorkflowFixture, "      - main", "      - 'release/*'", 1)
 		writeFile(t, root, ".github/workflows/apply.yaml", drifted)
 		writeFile(t, root, labelsFile, `[{"name": "bug", "color": "d73a4a"}]`)
 		require.ErrorIs(t, applyOrCheck(root, false, &bytes.Buffer{}), errDependabotLabels)
-		ruleset, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		ruleset, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, commonFixture, string(ruleset))
+		assert.Equal(t, staleRelease, string(ruleset))
 		wf, err := os.ReadFile(filepath.Join(root, ".github/workflows/apply.yaml"))
 		require.NoError(t, err)
 		assert.Equal(t, drifted, string(wf))
 	})
 
-	t.Run("apply は無い deploy-* を生成し、check はそれを通す", func(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ruleset の宣言が無ければ、dryRun=%t でも作らず、写して直すことを案内して失敗する", dryRun), func(t *testing.T) {
+			t.Parallel()
+			root := writeRepo(t, staleRelease)
+			require.NoError(t, os.Remove(filepath.Join(root, mainFile)))
+			err := applyOrCheck(root, dryRun, &bytes.Buffer{})
+			require.ErrorIs(t, err, errMissingRuleset)
+			require.ErrorContains(t, err, mainFile)
+			require.ErrorContains(t, err, "ファイルを写し、name をファイル名に直してから")
+			assert.NoFileExists(t, filepath.Join(root, mainFile))
+			got, err := os.ReadFile(filepath.Join(root, releaseFile))
+			require.NoError(t, err)
+			assert.Equal(t, staleRelease, string(got))
+		})
+	}
+
+	t.Run("ほかのデプロイブランチの宣言を写して name を直せば、apply が対象と required を組み直し、check が通る", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
-		require.NoError(t, os.Remove(filepath.Join(root, deployMainFile)))
-		err := applyOrCheck(root, true, &bytes.Buffer{})
-		require.ErrorIs(t, err, errRulesetDrift)
-		assert.ErrorContains(t, err, deployMainFile)
-		assert.NoFileExists(t, filepath.Join(root, deployMainFile))
-		var out bytes.Buffer
-		require.NoError(t, applyOrCheck(root, false, &out))
-		got, err := os.ReadFile(filepath.Join(root, deployMainFile))
+		root := writeRepo(t, releaseFixture)
+		writeFile(t, root, mainFile, rulesetFixture("main", "refs/heads/other", false, "deploy-source-check-other", "plan-other", contextLineGate))
+		require.ErrorIs(t, applyOrCheck(root, true, &bytes.Buffer{}), errRulesetDrift)
+		require.NoError(t, applyOrCheck(root, false, &bytes.Buffer{}))
+		got, err := os.ReadFile(filepath.Join(root, mainFile))
 		require.NoError(t, err)
-		assert.Equal(t, deployMainFixture, string(got))
-		assert.Contains(t, out.String(), deployMainFile+" を書き換えました")
+		assert.Equal(t, mainFixture, string(got))
 		require.NoError(t, applyOrCheck(root, true, &bytes.Buffer{}))
 	})
 
-	t.Run("check は deploy-* の手で書き換えた内容をずれとして報せ、書かない", func(t *testing.T) {
+	t.Run("check は、手で書き換えた required の一覧をずれとして報せ、書かない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
-		edited := strings.Replace(deployMainFixture, `"context": "line-gate"`, `"context": "other"`, 1)
-		writeFile(t, root, deployMainFile, edited)
+		root := writeRepo(t, releaseFixture)
+		edited := strings.Replace(mainFixture, `"context": "line-gate"`, `"context": "other"`, 1)
+		writeFile(t, root, mainFile, edited)
 		err := applyOrCheck(root, true, &bytes.Buffer{})
 		require.ErrorIs(t, err, errRulesetDrift)
-		assert.ErrorContains(t, err, deployMainFile)
-		got, err := os.ReadFile(filepath.Join(root, deployMainFile))
+		assert.ErrorContains(t, err, mainFile)
+		got, err := os.ReadFile(filepath.Join(root, mainFile))
 		require.NoError(t, err)
 		assert.Equal(t, edited, string(got))
 	})
 
-	t.Run("checks.json の plan の context が変われば、check は deploy-* のずれを報せる", func(t *testing.T) {
+	t.Run("checks.json の plan の context が変われば、check はその env の ruleset のずれを報せる", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, checksdecl.File, strings.Replace(checksFixture, `"plan-x-workload"`, `"plan-x-other"`, 1))
 		err := applyOrCheck(root, true, &bytes.Buffer{})
 		require.ErrorIs(t, err, errRulesetDrift)
-		assert.ErrorContains(t, err, deployMainFile)
+		assert.ErrorContains(t, err, mainFile)
 	})
 
-	t.Run("lines の include がずれていれば apply が書き換える", func(t *testing.T) {
+	t.Run("include がずれていれば apply が書き換える", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
-		writeFile(t, root, linesRulesetFile, linesFixture)
+		root := writeRepo(t, releaseFixture)
+		writeFile(t, root, hotfixFile, staleHotfix)
 		require.ErrorIs(t, applyOrCheck(root, true, &bytes.Buffer{}), errRulesetDrift)
 		require.NoError(t, applyOrCheck(root, false, &bytes.Buffer{}))
-		got, err := os.ReadFile(filepath.Join(root, linesRulesetFile))
+		got, err := os.ReadFile(filepath.Join(root, hotfixFile))
 		require.NoError(t, err)
-		assert.Equal(t, syncedLines, string(got))
+		assert.Equal(t, hotfixFixture, string(got))
 	})
 
 	for _, dryRun := range []bool{false, true} {
-		t.Run(fmt.Sprintf("宣言に無い deploy-*.json があれば、dryRun=%t でも失敗し、何も書かない", dryRun), func(t *testing.T) {
+		t.Run(fmt.Sprintf("宣言に無い ruleset のファイルがあれば、dryRun=%t でも失敗し、何も書かない", dryRun), func(t *testing.T) {
 			t.Parallel()
-			root := writeRepo(t, commonFixture)
-			stale := writeFile(t, root, rulesetsDir+"/deploy-old.json", deployMainFixture)
+			root := writeRepo(t, staleRelease)
+			stale := writeFile(t, root, rulesetFile("old"), mainFixture)
 			err := applyOrCheck(root, dryRun, &bytes.Buffer{})
 			require.ErrorIs(t, err, errStaleRuleset)
-			assert.ErrorContains(t, err, rulesetsDir+"/deploy-old.json")
-			got, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+			assert.ErrorContains(t, err, rulesetFile("old"))
+			got, err := os.ReadFile(filepath.Join(root, releaseFile))
 			require.NoError(t, err)
-			assert.Equal(t, commonFixture, string(got))
+			assert.Equal(t, staleRelease, string(got))
 			assert.FileExists(t, stale)
 		})
 	}
@@ -912,21 +920,21 @@ func Test_applyOrCheck(t *testing.T) {
 	t.Run("書き込めなければ失敗し、ファイルは元のまま", func(t *testing.T) {
 		t.Parallel()
 		testenv.RequireNonRoot(t, "読み取り専用のディレクトリへの書き込みの失敗を作る")
-		root := writeRepo(t, commonFixture)
-		dir := filepath.Dir(filepath.Join(root, commonRulesetFile))
+		root := writeRepo(t, staleRelease)
+		dir := filepath.Dir(filepath.Join(root, releaseFile))
 		require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // 書き込み失敗を作るため
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o750) }) //nolint:gosec // 後始末
 		require.ErrorIs(t, applyOrCheck(root, false, &bytes.Buffer{}), fs.ErrPermission)
-		got, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
+		got, err := os.ReadFile(filepath.Join(root, releaseFile))
 		require.NoError(t, err)
-		assert.Equal(t, commonFixture, string(got))
+		assert.Equal(t, staleRelease, string(got))
 		entries, err := os.ReadDir(dir)
 		require.NoError(t, err)
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		assert.ElementsMatch(t, []string{"common.json", "lines.json", "deploy-main.json"}, names)
+		assert.ElementsMatch(t, []string{"release.json", "hotfix.json", "main.json"}, names)
 	})
 }
 
@@ -939,7 +947,7 @@ func Test_drift(t *testing.T) {
 		routes["GET /repos/o/r"] = ok(`{"visibility": "public", "owner": {"id": 7, "type": "User"}}`)
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Contains(t, out.String(), "  - environment x-ops-apply: 承認者がリポジトリの所有者だけではありません\n")
 		assert.Contains(t, out.String(), "  - environment x-ops-approve: 承認者がリポジトリの所有者だけではありません\n")
 	})
@@ -949,7 +957,7 @@ func Test_drift(t *testing.T) {
 		routes := liveRoutes(t)
 		routes["GET /repos/o/r"] = ok(`{"visibility": "public", "owner": {"id": 42, "type": "Organization"}}`)
 		f, c := newFakeGitHub(t, routes)
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &bytes.Buffer{}), errOwnerNotUser)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &bytes.Buffer{}), errOwnerNotUser)
 		for _, r := range f.requests {
 			assert.NotEqual(t, envListPath(1), "GET "+r.target)
 		}
@@ -960,12 +968,12 @@ func Test_drift(t *testing.T) {
 		routes := liveRoutes(t)
 		routes["GET /repos/o/r"] = fakeResponse{status: http.StatusForbidden, body: `{}`}
 		_, c := newFakeGitHub(t, routes)
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &bytes.Buffer{}), errHTTP)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &bytes.Buffer{}), errHTTP)
 	})
 
 	t.Run("一致すれば件数を報せて成功する", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		f, c := newFakeGitHub(t, liveRoutes(t))
 		var out bytes.Buffer
 		require.NoError(t, drift(context.Background(), root, c, repo, &out))
@@ -975,7 +983,7 @@ func Test_drift(t *testing.T) {
 
 	t.Run("ずれをすべて出力して失敗する", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		routes := liveRoutes(t)
 		routes[envListPath(1)] = ok(`{"total_count": 10, "environments": [
 			` + applyEnvsJSON + `
@@ -997,7 +1005,7 @@ func Test_drift(t *testing.T) {
 	approvalRoutes := func(t *testing.T, from, to string) map[string]fakeResponse {
 		t.Helper()
 		var ruleset map[string]any
-		require.NoError(t, json.Unmarshal([]byte(strings.Replace(syncedCommon, from, to, 1)), &ruleset))
+		require.NoError(t, json.Unmarshal([]byte(strings.Replace(releaseFixture, from, to, 1)), &ruleset))
 		ruleset["id"] = 7.0
 		body, err := json.Marshal(ruleset)
 		require.NoError(t, err)
@@ -1011,11 +1019,11 @@ func Test_drift(t *testing.T) {
 		routes := approvalRoutes(t, `"required_approving_review_count": 1`, `"required_approving_review_count": 0`)
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Equal(t, strings.Join([]string{
 			"❌ repo-settings: o/r で宣言と実態のずれが 1 件あります",
 			"  ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ:",
-			"  - ruleset common: ルール pull_request の required_approving_review_count が宣言と異なります",
+			"  - ruleset release: ルール pull_request の required_approving_review_count が宣言と異なります",
 		}, "\n")+"\n", out.String())
 		assert.Empty(t, f.writes())
 	})
@@ -1027,25 +1035,25 @@ func Test_drift(t *testing.T) {
 			"\"required_review_thread_resolution\": false,\n      \"required_approving_review_count\": 0")
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Equal(t, strings.Join([]string{
 			"❌ repo-settings: o/r で宣言と実態のずれが 2 件あります",
-			"  - ruleset common: ルール pull_request が宣言と異なります",
+			"  - ruleset release: ルール pull_request が宣言と異なります",
 			"  ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ:",
-			"  - ruleset common: ルール pull_request の required_approving_review_count が宣言と異なります",
+			"  - ruleset release: ルール pull_request の required_approving_review_count が宣言と異なります",
 		}, "\n")+"\n", out.String())
 	})
 
 	t.Run("観測できなかったものを出力する", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		routes := liveRoutes(t)
-		routes["GET /repos/o/r/rulesets/7"] = ok(strings.Replace(syncedCommon, ",\n  \"bypass_actors\": []", "", 1))
+		routes["GET /repos/o/r/rulesets/7"] = ok(strings.Replace(releaseFixture, ",\n  \"bypass_actors\": []", "", 1))
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
 		require.NoError(t, drift(context.Background(), root, c, repo, &out))
 		assert.Equal(t, strings.Join([]string{
-			"⚠️ 突合の対象外（観測できない）: ruleset common の bypass_actors（write 権限の無い読み取りには返らない）",
+			"⚠️ 突合の対象外（観測できない）: ruleset release の bypass_actors（write 権限の無い読み取りには返らない）",
 			"✅ repo-settings: o/r の ruleset 3 件と environment 10 件（実在 10 件）と Private Vulnerability Reporting が宣言どおりです（突合の対象外 1 件を除く）",
 		}, "\n")+"\n", out.String())
 	})
@@ -1053,14 +1061,14 @@ func Test_drift(t *testing.T) {
 	t.Run("宣言に無い ruleset と、実在しない宣言の ruleset を報せて失敗する", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes[rulesetListPath(1)] = ok(`[{"id": 7, "name": "common", "source_type": "Repository"}, {"id": 8, "name": "lines", "source_type": "Repository"},
+		routes[rulesetListPath(1)] = ok(`[{"id": 7, "name": "release", "source_type": "Repository"}, {"id": 8, "name": "hotfix", "source_type": "Repository"},
 			{"id": 3, "name": "old", "source_type": "Repository"}, {"id": 4, "name": "org", "source_type": "Organization"}]`)
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Equal(t, strings.Join([]string{
 			"❌ repo-settings: o/r で宣言と実態のずれが 2 件あります",
-			"  - ruleset deploy-main: 宣言の ruleset が実在しません",
+			"  - ruleset main: 宣言の ruleset が実在しません",
 			"  - ruleset old: 宣言に無い ruleset が実在します",
 		}, "\n")+"\n", out.String())
 		assert.Empty(t, f.writes())
@@ -1069,28 +1077,28 @@ func Test_drift(t *testing.T) {
 	t.Run("ruleset ごとのずれを、名前を前置して出力する", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes["GET /repos/o/r/rulesets/9"] = ok(liveBody(t, strings.Replace(deployMainFixture, `"context": "line-gate"`, `"context": "other"`, 1), 9))
+		routes["GET /repos/o/r/rulesets/9"] = ok(liveBody(t, strings.Replace(mainFixture, `"context": "line-gate"`, `"context": "other"`, 1), 9))
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Equal(t, strings.Join([]string{
 			"❌ repo-settings: o/r で宣言と実態のずれが 1 件あります",
-			"  - ruleset deploy-main: ルール required_status_checks が宣言と異なります（実態に無い context: line-gate。宣言に無い context: other）",
+			"  - ruleset main: ルール required_status_checks が宣言と異なります（実態に無い context: line-gate。宣言に無い context: other）",
 		}, "\n")+"\n", out.String())
 	})
 
 	t.Run("同名の ruleset が2件あれば失敗する", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes[rulesetListPath(1)] = ok("[" + liveRulesetList + `, {"id": 10, "name": "lines", "source_type": "Repository"}]`)
+		routes[rulesetListPath(1)] = ok("[" + liveRulesetList + `, {"id": 10, "name": "hotfix", "source_type": "Repository"}]`)
 		_, c := newFakeGitHub(t, routes)
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &bytes.Buffer{}), errAmbiguousRuleset)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &bytes.Buffer{}), errAmbiguousRuleset)
 	})
 
 	t.Run("実態を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		_, c := newFakeGitHub(t, map[string]fakeResponse{})
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &bytes.Buffer{}), errHTTP)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &bytes.Buffer{}), errHTTP)
 	})
 
 	t.Run("Private Vulnerability Reporting のずれを出力して失敗する", func(t *testing.T) {
@@ -1099,7 +1107,7 @@ func Test_drift(t *testing.T) {
 		routes["GET "+vulnerabilityReportingPath(repo)] = ok(`{"enabled": false}`)
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Equal(t, strings.Join([]string{
 			"❌ repo-settings: o/r で宣言と実態のずれが 1 件あります",
 			"  - Private Vulnerability Reporting: enabled が宣言の true と異なります",
@@ -1113,7 +1121,7 @@ func Test_drift(t *testing.T) {
 		routes["GET /repos/o/r"] = ok(`{"visibility": "private", "owner": {"id": 42, "type": "User"}}`)
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Equal(t, strings.Join([]string{
 			"❌ repo-settings: o/r で宣言と実態のずれが 1 件あります",
 			"  - Private Vulnerability Reporting: 公開でないリポジトリでは使えません",
@@ -1122,7 +1130,7 @@ func Test_drift(t *testing.T) {
 
 	t.Run("公開でないリポジトリが無効を宣言していれば、突合の対象外として数え、一致に含めない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, vulnerabilityReportingFile, `{"enabled": false}`)
 		routes := liveRoutes(t)
 		routes["GET /repos/o/r"] = ok(`{"visibility": "private", "owner": {"id": 42, "type": "User"}}`)
@@ -1141,7 +1149,7 @@ func Test_drift(t *testing.T) {
 		routes["GET "+vulnerabilityReportingPath(repo)] = fakeResponse{status: http.StatusForbidden, body: `{"message": "Resource not accessible"}`}
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		err := drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out)
+		err := drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out)
 		require.ErrorIs(t, err, errHTTP)
 		assert.Equal(t, "❌ repo-settings: o/r の ruleset 3 件と environment 10 件（実在 10 件）は宣言どおりですが、Private Vulnerability Reporting の実態を読めませんでした\n", out.String())
 		assert.ErrorContains(t, err, "Private Vulnerability Reporting の実態の読み取り")
@@ -1157,7 +1165,7 @@ func Test_drift(t *testing.T) {
 			{"name": "x-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}]}`)
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.ErrorIs(t, drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out), errDrift)
+		require.ErrorIs(t, drift(context.Background(), writeRepo(t, releaseFixture), c, repo, &out), errDrift)
 		assert.Contains(t, out.String(), "  - environment copilot: 管理者による保護の迂回が有効です\n")
 		assert.Contains(t, out.String(), "❌ repo-settings: Private Vulnerability Reporting の実態を読めませんでした: ")
 	})
@@ -1170,7 +1178,7 @@ func Test_syncSettings(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))
 		var out bytes.Buffer
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyRuleset, &out))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyRuleset, &out))
 		assert.Empty(t, f.writes())
 		assert.Equal(t, "✅ repo-settings: o/r の ruleset へ送る要求はありません\n", out.String())
 	})
@@ -1187,7 +1195,7 @@ func Test_syncSettings(t *testing.T) {
 		routes["POST /repos/o/r/environments/x-plan/deployment-branch-policies"] = ok(`{}`)
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyEnvironments, &out))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyEnvironments, &out))
 		writes := f.writes()
 		targets := make([]string, 0, len(writes))
 		for _, w := range writes {
@@ -1226,7 +1234,7 @@ func Test_syncSettings(t *testing.T) {
 			{"name": "other", "protection_rules": [], "can_admins_bypass": false}]}`)
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyEnvironments, &out))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyEnvironments, &out))
 		assert.Empty(t, f.writes())
 		assert.Equal(t, strings.Join([]string{
 			"⚠️ 宣言に無い environment は消していません（make repo-settings-drift はこれをずれとして報せます）: other",
@@ -1244,34 +1252,34 @@ func Test_syncSettings(t *testing.T) {
 			{"name": "other", "protection_rules": [], "can_admins_bypass": false}]}`)
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyRuleset, &out))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyRuleset, &out))
 		assert.Equal(t, "✅ repo-settings: o/r の ruleset へ送る要求はありません\n", out.String())
 	})
 
 	t.Run("ruleset の差分を PUT で解消する", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "common", "rules": []}`)
+		routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "release", "rules": []}`)
 		routes["PUT /repos/o/r/rulesets/7"] = ok(`{}`)
 		f, c := newFakeGitHub(t, routes)
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyRuleset, &bytes.Buffer{}))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyRuleset, &bytes.Buffer{}))
 		writes := f.writes()
 		require.Len(t, writes, 1)
-		assert.JSONEq(t, compactJSON(t, syncedCommon), writes[0].body)
+		assert.JSONEq(t, compactJSON(t, releaseFixture), writes[0].body)
 	})
 
 	t.Run("実在しない ruleset を POST で作り、宣言に無い ruleset は消さずに報せる", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes[rulesetListPath(1)] = ok(`[{"id": 7, "name": "common", "source_type": "Repository"}, {"id": 8, "name": "lines", "source_type": "Repository"}, {"id": 3, "name": "old", "source_type": "Repository"}]`)
+		routes[rulesetListPath(1)] = ok(`[{"id": 7, "name": "release", "source_type": "Repository"}, {"id": 8, "name": "hotfix", "source_type": "Repository"}, {"id": 3, "name": "old", "source_type": "Repository"}]`)
 		routes["POST /repos/o/r/rulesets"] = fakeResponse{status: http.StatusCreated, body: `{}`}
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyRuleset, &out))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyRuleset, &out))
 		writes := f.writes()
 		require.Len(t, writes, 1)
 		assert.Equal(t, "POST /repos/o/r/rulesets", writes[0].method+" "+writes[0].target)
-		assert.JSONEq(t, compactJSON(t, deployMainFixture), writes[0].body)
+		assert.JSONEq(t, compactJSON(t, mainFixture), writes[0].body)
 		assert.Equal(t, strings.Join([]string{
 			"🔧 POST /repos/o/r/rulesets",
 			"⚠️ 宣言に無い ruleset は消していません（make repo-settings-drift はこれをずれとして報せます）: old",
@@ -1285,7 +1293,7 @@ func Test_syncSettings(t *testing.T) {
 		routes[rulesetListPath(1)] = ok("[" + liveRulesetList + `, {"id": 3, "name": "old", "source_type": "Repository"}]`)
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyRuleset, &out))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyRuleset, &out))
 		assert.Empty(t, f.writes())
 		assert.Equal(t, strings.Join([]string{
 			"⚠️ 宣言に無い ruleset は消していません（make repo-settings-drift はこれをずれとして報せます）: old",
@@ -1299,7 +1307,7 @@ func Test_syncSettings(t *testing.T) {
 		routes[rulesetListPath(1)] = ok("[" + liveRulesetList + `, {"id": 3, "name": "old", "source_type": "Repository"}]`)
 		_, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyEnvironments, &out))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyEnvironments, &out))
 		assert.Equal(t, "✅ repo-settings: o/r の environments へ送る要求はありません\n", out.String())
 	})
 
@@ -1310,7 +1318,7 @@ func Test_syncSettings(t *testing.T) {
 			`{"name": "x-ops-apply", "protection_rules": [`+ownerReviewers+`]`, `{"name": "x-ops-apply", "protection_rules": []`, 1))
 		routes["PUT /repos/o/r/environments/x-ops-apply"] = ok(`{}`)
 		f, c := newFakeGitHub(t, routes)
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyEnvironments, &bytes.Buffer{}))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyEnvironments, &bytes.Buffer{}))
 		writes := f.writes()
 		require.Len(t, writes, 1)
 		assert.Equal(t, "PUT /repos/o/r/environments/x-ops-apply", writes[0].method+" "+writes[0].target)
@@ -1326,7 +1334,7 @@ func Test_syncSettings(t *testing.T) {
 			` + applyEnvsJSON + `
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": null}]}`)
 		f, c := newFakeGitHub(t, routes)
-		err := syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyEnvironments, &bytes.Buffer{})
+		err := syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyEnvironments, &bytes.Buffer{})
 		require.ErrorIs(t, err, errHTTP)
 		writes := f.writes()
 		require.Len(t, writes, 1)
@@ -1336,7 +1344,7 @@ func Test_syncSettings(t *testing.T) {
 	t.Run("宣言を読めなければ何も送らない", func(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))
-		require.ErrorIs(t, syncSettings(context.Background(), writeRepo(t, commonFixture), c, repo, onlyRuleset, &bytes.Buffer{}), errRulesetDrift)
+		require.ErrorIs(t, syncSettings(context.Background(), writeRepo(t, staleRelease), c, repo, onlyRuleset, &bytes.Buffer{}), errRulesetDrift)
 		assert.Empty(t, f.requests)
 	})
 
@@ -1347,7 +1355,7 @@ func Test_syncSettings(t *testing.T) {
 			routes["GET /repos/o/r"] = ok(`{"owner": {"id": 42, "type": "User"}}`)
 			routes["GET "+vulnerabilityReportingPath(repo)] = fakeResponse{status: http.StatusForbidden, body: `{}`}
 			f, c := newFakeGitHub(t, routes)
-			require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, only, &bytes.Buffer{}))
+			require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, only, &bytes.Buffer{}))
 			for _, r := range f.requests {
 				assert.NotEqual(t, vulnerabilityReportingPath(repo), r.target)
 			}
@@ -1360,7 +1368,7 @@ func Test_syncSettings(t *testing.T) {
 		routes["GET "+vulnerabilityReportingPath(repo)] = ok(`{"enabled": false}`)
 		routes["PUT "+vulnerabilityReportingPath(repo)] = fakeResponse{status: http.StatusNoContent}
 		f, c := newFakeGitHub(t, routes)
-		require.NoError(t, syncSettings(context.Background(), writeRepo(t, syncedCommon), c, repo, onlyVulnerabilityReporting, &bytes.Buffer{}))
+		require.NoError(t, syncSettings(context.Background(), writeRepo(t, releaseFixture), c, repo, onlyVulnerabilityReporting, &bytes.Buffer{}))
 		targets := make([]string, 0, len(f.requests))
 		for _, r := range f.requests {
 			targets = append(targets, r.method+" "+r.target)
@@ -1378,7 +1386,7 @@ func Test_syncVulnerabilityReporting(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))
 		var out bytes.Buffer
-		require.NoError(t, syncVulnerabilityReporting(context.Background(), writeRepo(t, syncedCommon), c, repo, &out))
+		require.NoError(t, syncVulnerabilityReporting(context.Background(), writeRepo(t, releaseFixture), c, repo, &out))
 		assert.Empty(t, f.writes())
 		assert.Equal(t, "✅ repo-settings: o/r の vulnerability-reporting へ送る要求はありません\n", out.String())
 	})
@@ -1395,7 +1403,7 @@ func Test_syncVulnerabilityReporting(t *testing.T) {
 	for _, tc := range writeCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := writeRepo(t, syncedCommon)
+			root := writeRepo(t, releaseFixture)
 			writeFile(t, root, vulnerabilityReportingFile, tc.declared)
 			routes := liveRoutes(t)
 			routes["GET "+pvr] = ok(tc.live)
@@ -1419,7 +1427,7 @@ func Test_syncVulnerabilityReporting(t *testing.T) {
 		routes := liveRoutes(t)
 		routes["GET /repos/o/r"] = ok(`{"visibility": "private", "owner": {"id": 42, "type": "User"}}`)
 		f, c := newFakeGitHub(t, routes)
-		err := syncVulnerabilityReporting(context.Background(), writeRepo(t, syncedCommon), c, repo, &bytes.Buffer{})
+		err := syncVulnerabilityReporting(context.Background(), writeRepo(t, releaseFixture), c, repo, &bytes.Buffer{})
 		require.ErrorIs(t, err, errVulnerabilityReportingUnavailable)
 		assert.Contains(t, err.Error(), vulnerabilityReportingFile+" の enabled を false にして commit")
 		assert.Empty(t, f.writes())
@@ -1427,7 +1435,7 @@ func Test_syncVulnerabilityReporting(t *testing.T) {
 
 	t.Run("公開でないリポジトリが無効を宣言していれば、何も送らずに対象外と報せる", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, vulnerabilityReportingFile, `{"enabled": false}`)
 		routes := liveRoutes(t)
 		routes["GET /repos/o/r"] = ok(`{"visibility": "internal", "owner": {"id": 42, "type": "User"}}`)
@@ -1446,7 +1454,7 @@ func Test_syncVulnerabilityReporting(t *testing.T) {
 		routes := liveRoutes(t)
 		routes["GET "+pvr] = fakeResponse{status: http.StatusForbidden, body: `{}`}
 		f, c := newFakeGitHub(t, routes)
-		require.ErrorIs(t, syncVulnerabilityReporting(context.Background(), writeRepo(t, syncedCommon), c, repo, &bytes.Buffer{}), errHTTP)
+		require.ErrorIs(t, syncVulnerabilityReporting(context.Background(), writeRepo(t, releaseFixture), c, repo, &bytes.Buffer{}), errHTTP)
 		assert.Empty(t, f.writes())
 	})
 
@@ -1455,12 +1463,12 @@ func Test_syncVulnerabilityReporting(t *testing.T) {
 		routes := liveRoutes(t)
 		routes["GET "+pvr] = ok(`{"enabled": false}`)
 		_, c := newFakeGitHub(t, routes)
-		require.ErrorIs(t, syncVulnerabilityReporting(context.Background(), writeRepo(t, syncedCommon), c, repo, &bytes.Buffer{}), errHTTP)
+		require.ErrorIs(t, syncVulnerabilityReporting(context.Background(), writeRepo(t, releaseFixture), c, repo, &bytes.Buffer{}), errHTTP)
 	})
 
 	t.Run("宣言を読めなければ GitHub へ問わない", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
+		root := writeRepo(t, releaseFixture)
 		writeFile(t, root, vulnerabilityReportingFile, `{}`)
 		f, c := newFakeGitHub(t, liveRoutes(t))
 		require.ErrorIs(t, syncVulnerabilityReporting(context.Background(), root, c, repo, &bytes.Buffer{}), errDeclaration)
@@ -1481,7 +1489,7 @@ func Test_observe(t *testing.T) {
 	t.Run("宣言と実態と差分を返す", func(t *testing.T) {
 		t.Parallel()
 		_, c := newFakeGitHub(t, liveRoutes(t))
-		want, got, d, err := observe(context.Background(), writeRepo(t, syncedCommon), c, repo)
+		want, got, d, err := observe(context.Background(), writeRepo(t, releaseFixture), c, repo)
 		require.NoError(t, err)
 		assert.Len(t, want.Envs, 10)
 		assert.Len(t, got.Envs, 10)
@@ -1491,7 +1499,7 @@ func Test_observe(t *testing.T) {
 	t.Run("宣言を読めなければ GitHub へ問わない", func(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))
-		_, _, _, err := observe(context.Background(), writeRepo(t, commonFixture), c, repo)
+		_, _, _, err := observe(context.Background(), writeRepo(t, staleRelease), c, repo)
 		require.ErrorIs(t, err, errRulesetDrift)
 		assert.Empty(t, f.requests)
 	})
@@ -1499,7 +1507,7 @@ func Test_observe(t *testing.T) {
 	t.Run("実態を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		_, c := newFakeGitHub(t, map[string]fakeResponse{})
-		_, _, _, err := observe(context.Background(), writeRepo(t, syncedCommon), c, repo)
+		_, _, _, err := observe(context.Background(), writeRepo(t, releaseFixture), c, repo)
 		require.ErrorIs(t, err, errHTTP)
 	})
 }

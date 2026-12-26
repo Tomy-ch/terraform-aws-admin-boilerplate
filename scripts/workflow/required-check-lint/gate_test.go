@@ -161,7 +161,7 @@ func Test_gateFindings(t *testing.T) {
 		}
 	}
 	in := gateInput{
-		contexts: []requiredchecks.Context{{Name: "ci-gate", File: "r/lines.json"}, {Name: "line-gate", File: "r/deploy-admin.json"}},
+		contexts: []requiredchecks.Context{{Name: "ci-gate", File: "r/release.json"}, {Name: "ci-gate", File: "r/hotfix.json"}, {Name: "line-gate", File: "r/admin.json"}},
 		decl:     decl, branches: adminOnly, checksPath: "checks.json", workflowsDir: "wf", rulesetsDir: "r",
 	}
 
@@ -268,11 +268,11 @@ func Test_gateFindings(t *testing.T) {
 	t.Run("線の ruleset が ci-gate のほかの context を required とすれば違反", func(t *testing.T) {
 		t.Parallel()
 		extra := in
-		extra.contexts = append([]requiredchecks.Context{{Name: "build", File: "r/lines.json"}}, in.contexts...)
+		extra.contexts = append([]requiredchecks.Context{{Name: "build", File: "r/release.json"}}, in.contexts...)
 		srcs := append(valid(), Source{File: "wf/ci.yaml", Source: "on:\n  pull_request:\njobs:\n  build:\n    runs-on: x\n"})
 		got := gateFindings(extra, srcs)
 		require.Len(t, got, 2, messages(got))
-		assert.Equal(t, filepath.Join("r", linesRulesetFile), got[0].File)
+		assert.Equal(t, filepath.Join("r", "release.json"), got[0].File)
 		assert.Contains(t, got[0].Message, "（実際: [build, ci-gate]）")
 		assert.Equal(t, "wf/ci.yaml", got[1].File)
 		assert.Contains(t, got[1].Message, "検査の宣言に無い workflow が、線への Pull Request で起動しえます")
@@ -687,7 +687,7 @@ func Test_treeChecks(t *testing.T) {
 	})
 }
 
-// adminOnly は、env を持つデプロイブランチが admin だけの宣言。deploy-admin.json の required は、その全宛先に当たる。
+// adminOnly は、env を持つデプロイブランチが admin だけの宣言。admin.json の required は、その全宛先に当たる。
 var adminOnly = branchdecl.Branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}}, Lines: branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"}}
 
 var adminSecurity = branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
@@ -701,12 +701,12 @@ func Test_directFindings(t *testing.T) {
 
 	t.Run("報告する job がちょうど1つなら違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, directFindings([]requiredchecks.Context{{Name: "build", File: "r.json"}}, []wfDoc{ok}, adminOnly))
+		assert.Empty(t, directFindings([]requiredchecks.Context{{Name: "build", File: "r/release.json"}}, []wfDoc{ok}, adminOnly))
 	})
 
 	t.Run("複数の ruleset が名指す context は1度だけ数える", func(t *testing.T) {
 		t.Parallel()
-		got := directFindings([]requiredchecks.Context{{Name: "build", File: "a.json"}, {Name: "build", File: "b.json"}}, []wfDoc{ok}, adminOnly)
+		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/release.json"}, {Name: "build", File: "r/hotfix.json"}}, []wfDoc{ok}, adminOnly)
 		assert.Empty(t, got)
 	})
 
@@ -719,9 +719,9 @@ func Test_directFindings(t *testing.T) {
 	} {
 		t.Run(name+"なら、最初に名指した ruleset へ報告する", func(t *testing.T) {
 			t.Parallel()
-			got := directFindings([]requiredchecks.Context{{Name: "build", File: "a.json"}, {Name: "build", File: "b.json"}}, c.docs, adminOnly)
+			got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/release.json"}, {Name: "build", File: "r/hotfix.json"}}, c.docs, adminOnly)
 			require.Len(t, got, 1)
-			assert.Equal(t, "a.json", got[0].File)
+			assert.Equal(t, "r/release.json", got[0].File)
 			assert.Contains(t, got[0].Message, c.want)
 		})
 	}
@@ -730,7 +730,7 @@ func Test_directFindings(t *testing.T) {
 
 	t.Run("線の ruleset の context は印 gate を求める", func(t *testing.T) {
 		t.Parallel()
-		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/lines.json"}}, []wfDoc{gated}, adminOnly)
+		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/release.json"}}, []wfDoc{gated}, adminOnly)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "`# branch-set: gate` にします")
 	})
@@ -738,7 +738,7 @@ func Test_directFindings(t *testing.T) {
 	t.Run("デプロイブランチの ruleset の context は印 deploy-env を求める", func(t *testing.T) {
 		t.Parallel()
 		typed := parsed(t, "wf/ci.yaml", "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n    branches: # branch-set: gate\n      - 'a'\njobs:\n  build:\n    runs-on: x\n")
-		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/deploy-admin.json"}, {Name: "build", File: "r/deploy-security.json"}}, []wfDoc{typed}, adminSecurity)
+		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/admin.json"}, {Name: "build", File: "r/security.json"}}, []wfDoc{typed}, adminSecurity)
 		require.Len(t, got, 1, messages(got))
 		assert.Contains(t, got[0].Message, "`# branch-set: deploy-env` にします（実際: gate）")
 	})
@@ -747,7 +747,7 @@ func Test_directFindings(t *testing.T) {
 	both := func(names ...string) []requiredchecks.Context {
 		var out []requiredchecks.Context
 		for _, n := range names {
-			out = append(out, requiredchecks.Context{Name: n, File: "r/deploy-admin.json"}, requiredchecks.Context{Name: n, File: "r/deploy-security.json"})
+			out = append(out, requiredchecks.Context{Name: n, File: "r/admin.json"}, requiredchecks.Context{Name: n, File: "r/security.json"})
 		}
 		return out
 	}
@@ -763,21 +763,21 @@ func Test_directFindings(t *testing.T) {
 	t.Run("env を持つデプロイブランチが1つだけでも、その ruleset だけが名指す context の workflow に branches が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/ci.yaml", "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\njobs:\n  build:\n    runs-on: x\n")
-		got := messages(directFindings([]requiredchecks.Context{{Name: "build", File: "r/deploy-admin.json"}}, []wfDoc{d}, adminOnly))
+		got := messages(directFindings([]requiredchecks.Context{{Name: "build", File: "r/admin.json"}}, []wfDoc{d}, adminOnly))
 		assert.Contains(t, got, "の workflow の pull_request に branches がありません")
 	})
 
 	t.Run("env を持つデプロイブランチが1つだけでも、その ruleset だけが名指す context の workflow が push でも起動すれば違反", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/ci.yaml", "on:\n  push:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n    branches: # branch-set: deploy-env\n      - 'admin'\njobs:\n  build:\n    runs-on: x\n")
-		got := messages(directFindings([]requiredchecks.Context{{Name: "build", File: "r/deploy-admin.json"}}, []wfDoc{d}, adminOnly))
+		got := messages(directFindings([]requiredchecks.Context{{Name: "build", File: "r/admin.json"}}, []wfDoc{d}, adminOnly))
 		assert.Contains(t, got, "の workflow が push でも起動します")
 	})
 
 	deployOn := func(types string) string {
 		return "on:\n  pull_request:\n" + types + "    branches: # branch-set: deploy-env\n      - 'admin'\njobs:\n  build:\n    runs-on: x\n  plan:\n    runs-on: x\n"
 	}
-	deployContexts := []requiredchecks.Context{{Name: "build", File: "r/deploy-admin.json"}, {Name: "plan", File: "r/deploy-admin.json"}}
+	deployContexts := []requiredchecks.Context{{Name: "build", File: "r/admin.json"}, {Name: "plan", File: "r/admin.json"}}
 
 	t.Run("デプロイブランチの ruleset の context の workflow の types が4つを含めば違反0件", func(t *testing.T) {
 		t.Parallel()
@@ -808,7 +808,7 @@ func Test_directFindings(t *testing.T) {
 	t.Run("pull_request の無い workflow には types の違反を重ねない", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/ci.yaml", "on:\n  push:\njobs:\n  build:\n    runs-on: x\n")
-		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/deploy-admin.json"}}, []wfDoc{d}, adminOnly)
+		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/admin.json"}}, []wfDoc{d}, adminOnly)
 		require.Len(t, got, 1, messages(got))
 		assert.Contains(t, got[0].Message, "pull_request トリガーがありません")
 	})
@@ -816,7 +816,7 @@ func Test_directFindings(t *testing.T) {
 	t.Run("線の ruleset の context の workflow には types を課さない", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/ci.yaml", "on:\n  pull_request:\n    branches: # branch-set: gate\n      - 'a'\njobs:\n  build:\n    runs-on: x\n")
-		assert.Empty(t, directFindings([]requiredchecks.Context{{Name: "build", File: "r/lines.json"}}, []wfDoc{d}, adminOnly))
+		assert.Empty(t, directFindings([]requiredchecks.Context{{Name: "build", File: "r/release.json"}}, []wfDoc{d}, adminOnly))
 	})
 
 	for name, on := range map[string]string{
@@ -844,30 +844,30 @@ func Test_directFindings(t *testing.T) {
 	t.Run("線の検証の workflow がデプロイブランチの ruleset の context を報告しても types を課さない", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/"+lineVerifyFile, "on:\n  pull_request:\njobs:\n  build:\n    runs-on: x\n")
-		for _, f := range directFindings([]requiredchecks.Context{{Name: "build", File: "r/deploy-admin.json"}}, []wfDoc{d}, adminOnly) {
+		for _, f := range directFindings([]requiredchecks.Context{{Name: "build", File: "r/admin.json"}}, []wfDoc{d}, adminOnly) {
 			assert.NotContains(t, f.Message, "の types は")
 		}
 	})
 
 	t.Run("対象の集合が違う ruleset が同じ context を required とすれば違反", func(t *testing.T) {
 		t.Parallel()
-		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/lines.json"}, {Name: "build", File: "r/deploy-admin.json"}}, []wfDoc{ok}, adminOnly)
+		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/release.json"}, {Name: "build", File: "r/admin.json"}}, []wfDoc{ok}, adminOnly)
 		require.Len(t, got, 1)
-		assert.Equal(t, "r/lines.json", got[0].File)
+		assert.Equal(t, "r/release.json", got[0].File)
 		assert.Contains(t, got[0].Message, "対象の集合が違う ruleset")
 	})
 
 	t.Run("報告する job 自身の違反も返す", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/ci.yaml", "on:\n  pull_request:\njobs:\n  build:\n    name: Build\n    runs-on: x\n")
-		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r.json"}}, []wfDoc{d}, adminOnly)
+		got := directFindings([]requiredchecks.Context{{Name: "build", File: "r/release.json"}}, []wfDoc{d}, adminOnly)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "name: を置かないでください")
 	})
 
 	// 宛先1つの ruleset が required とする context は、その宛先だけで起動する workflow が報告する。全宛先で起動すると、
 	// ほかの宛先の run で skip された同じ名前の check が、同じ commit の required を成功として満たす。
-	onlyDev := []requiredchecks.Context{{Name: "plan-dev-identity", File: "r/deploy-develop.json"}}
+	onlyDev := []requiredchecks.Context{{Name: "plan-dev-identity", File: "r/develop.json"}}
 	devOf := func(mark, types string) wfDoc {
 		return parsed(t, "wf/deploy-gate-dev.yaml", "on:\n  pull_request:\n"+types+"    branches: # branch-set: "+mark+"\n      - 'develop'\njobs:\n  plan-dev-identity:\n    runs-on: x\n")
 	}
@@ -918,7 +918,7 @@ func Test_directFindings(t *testing.T) {
 
 	t.Run("全宛先の context の workflow は branches を省いてもよい", func(t *testing.T) {
 		t.Parallel()
-		all := []requiredchecks.Context{{Name: "plan-dev-identity", File: "r/deploy-develop.json"}, {Name: "plan-dev-identity", File: "r/deploy-admin.json"}}
+		all := []requiredchecks.Context{{Name: "plan-dev-identity", File: "r/develop.json"}, {Name: "plan-dev-identity", File: "r/admin.json"}}
 		d := parsed(t, "wf/x.yaml", "on:\n  pull_request:\n"+devTypes+"jobs:\n  plan-dev-identity:\n    runs-on: x\n")
 		assert.Empty(t, messages(directFindings(all, []wfDoc{d}, devDecl)))
 	})
@@ -933,7 +933,7 @@ func Test_directFindings(t *testing.T) {
 	// 名前で報告されなければ、dev の required は落ちたままである。admin の workflow が dev の名前の job を持つ形を落とす。
 	t.Run("宛先の出所の検査の context を、ほかの宛先の workflow も報告すれば違反", func(t *testing.T) {
 		t.Parallel()
-		ctx := []requiredchecks.Context{{Name: "deploy-source-check-dev", File: "r/deploy-develop.json"}, {Name: "deploy-source-check-admin", File: "r/deploy-admin.json"}}
+		ctx := []requiredchecks.Context{{Name: "deploy-source-check-dev", File: "r/develop.json"}, {Name: "deploy-source-check-admin", File: "r/admin.json"}}
 		wf := func(file, env, branch string, jobs ...string) wfDoc {
 			var src strings.Builder
 			src.WriteString("on:\n  pull_request:\n" + devTypes + "    branches: # branch-set: deploy-env:" + env + "\n      - '" + branch + "'\njobs:\n")
@@ -952,7 +952,7 @@ func Test_directFindings(t *testing.T) {
 	t.Run("required とする宛先を印の集合で表せなければ違反", func(t *testing.T) {
 		t.Parallel()
 		three := branchdecl.Branches{Deploy: append(slices.Clone(devDecl.Deploy), branchdecl.DeployBranch{Branch: "security", Env: "sec"})}
-		ctx := append(slices.Clone(onlyDev), requiredchecks.Context{Name: "plan-dev-identity", File: "r/deploy-admin.json"})
+		ctx := append(slices.Clone(onlyDev), requiredchecks.Context{Name: "plan-dev-identity", File: "r/admin.json"})
 		got := messages(directFindings(ctx, []wfDoc{devOf("deploy-env", devTypes)}, three))
 		assert.Contains(t, got, "required context `plan-dev-identity` を required とするデプロイブランチ [admin, develop] は")
 	})
@@ -1001,7 +1001,6 @@ func Test_directJobFindings(t *testing.T) {
 	})
 
 	for name, set := range map[string]string{
-		"印の集合で表せない ruleset": setNone,
 		"線の ruleset":        setGate,
 		"デプロイブランチの ruleset": setDeployEnv,
 	} {
@@ -1016,7 +1015,6 @@ func Test_directJobFindings(t *testing.T) {
 	}{
 		"線の ruleset の context の印が ruleset": {setGate, marked("ruleset"), "`# branch-set: gate` にします（実際: ruleset）"},
 		"デプロイブランチの context の印が deploy":     {setDeployEnv, marked("deploy"), "`# branch-set: deploy-env` にします（実際: deploy）"},
-		"集合で表せない ruleset の context の印":     {setNone, marked(setGate), "印の集合で表せません"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -1455,19 +1453,29 @@ func Test_hardenLines(t *testing.T) {
 	})
 }
 
-func Test_rulesetSet(t *testing.T) {
+func Test_targetOf(t *testing.T) {
 	t.Parallel()
 
-	for name, c := range map[string]struct {
-		file, want string
-	}{
-		"線の ruleset は gate":              {"r/lines.json", setGate},
-		"デプロイブランチの ruleset は deploy-env": {"r/deploy-admin.json", setDeployEnv},
-		"common の ruleset は集合を持たない":      {"r/common.json", setNone},
+	b := branchdecl.Branches{Deploy: []branchdecl.DeployBranch{{Branch: "log-archive", Env: "la"}, {Branch: "main"}}}
+	for file, want := range map[string]rulesetTarget{
+		"r/release.json": {set: setGate},
+		"r/hotfix.json":  {set: setGate},
+		".github/settings/rulesets/log-archive.json": {set: setDeployEnv, deploy: b.Deploy[0]},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(file+" の対象を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, rulesetSet(c.file))
+			got, ok := targetOf(file, b)
+			require.True(t, ok)
+			assert.Equal(t, want, got)
+		})
+	}
+
+	for name, file := range map[string]string{"線の役割でもデプロイブランチでもない名前": "r/common.json", "env を持たないデプロイブランチ": "r/main.json"} {
+		t.Run(name+"の対象は無い", func(t *testing.T) {
+			t.Parallel()
+			got, ok := targetOf(file, b)
+			assert.False(t, ok)
+			assert.Zero(t, got)
 		})
 	}
 }
@@ -1478,29 +1486,42 @@ func Test_linesRulesetFindings(t *testing.T) {
 	in := func(contexts ...requiredchecks.Context) gateInput {
 		return gateInput{contexts: contexts, rulesetsDir: "r"}
 	}
+	gate := func(role string) requiredchecks.Context {
+		return requiredchecks.Context{Name: gateJob, File: "r/" + role + ".json"}
+	}
 
-	t.Run("線の ruleset の required が ci-gate だけなら違反0件", func(t *testing.T) {
+	t.Run("どの線の ruleset の required も ci-gate だけなら違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, linesRulesetFindings(in(requiredchecks.Context{Name: "ci-gate", File: "r/lines.json"}, requiredchecks.Context{Name: "x", File: "r/deploy-a.json"})))
+		assert.Empty(t, linesRulesetFindings(in(gate("release"), gate("hotfix"), requiredchecks.Context{Name: "x", File: "r/admin.json"})))
 	})
 
-	for name, c := range map[string]struct {
-		contexts []requiredchecks.Context
-		want     string
-	}{
-		"線の ruleset に required が無い": {[]requiredchecks.Context{{Name: "x", File: "r/deploy-a.json"}}, "（実際: []）"},
-		"ci-gate でない context":       {[]requiredchecks.Context{{Name: "line-gate", File: "r/lines.json"}}, "（実際: [line-gate]）"},
-		"印の集合の名前と同じ context":        {[]requiredchecks.Context{{Name: setGate, File: "r/lines.json"}}, "（実際: [gate]）"},
-		"ci-gate のほかに context がある":  {[]requiredchecks.Context{{Name: "ci-gate", File: "r/lines.json"}, {Name: "x", File: "r/lines.json"}}, "（実際: [ci-gate, x]）"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			got := linesRulesetFindings(in(c.contexts...))
-			require.Len(t, got, 1)
-			assert.Equal(t, filepath.Join("r", linesRulesetFile), got[0].File)
-			assert.Contains(t, got[0].Message, "`ci-gate` の1つだけにします")
-			assert.Contains(t, got[0].Message, c.want)
-		})
+	for role, other := range map[string]string{"release": "hotfix", "hotfix": "release"} {
+		named := func(names ...string) []requiredchecks.Context {
+			out := []requiredchecks.Context{gate(other), {Name: "x", File: "r/admin.json"}}
+			for _, n := range names {
+				out = append(out, requiredchecks.Context{Name: n, File: "r/" + role + ".json"})
+			}
+			return out
+		}
+		for name, c := range map[string]struct {
+			contexts []requiredchecks.Context
+			want     string
+		}{
+			"required が無い":           {named(), "（実際: []）"},
+			"ci-gate でない context":    {named("line-gate"), "（実際: [line-gate]）"},
+			"印の集合の名前と同じ context":     {named(setGate), "（実際: [gate]）"},
+			"ci-gate のほかの context も": {named("ci-gate", "x"), "（実際: [ci-gate, x]）"},
+			"ci-gate が2つ":            {named("ci-gate", "ci-gate"), "（実際: [ci-gate, ci-gate]）"},
+		} {
+			t.Run(role+" の ruleset が "+name+"なら、そのファイルの違反", func(t *testing.T) {
+				t.Parallel()
+				got := linesRulesetFindings(in(c.contexts...))
+				require.Len(t, got, 1)
+				assert.Equal(t, filepath.Join("r", role+".json"), got[0].File)
+				assert.Contains(t, got[0].Message, "`ci-gate` の1つだけにします")
+				assert.Contains(t, got[0].Message, c.want)
+			})
+		}
 	}
 }
 
@@ -2205,15 +2226,14 @@ func Test_wantSet(t *testing.T) {
 		want    string
 		wantMsg string
 	}{
-		"env を持つデプロイブランチのすべてなら deploy-env": {[]string{"r/deploy-admin.json", "r/deploy-security.json", "r/deploy-develop.json"}, setDeployEnv, ""},
-		"1つのデプロイブランチなら deploy-env:<env>":   {[]string{"r/deploy-develop.json"}, "deploy-env:dev", ""},
-		"同じ ruleset が2度名指しても1つ":            {[]string{"r/deploy-develop.json", "r/deploy-develop.json"}, "deploy-env:dev", ""},
-		"線の ruleset なら gate":               {[]string{"r/lines.json"}, setGate, ""},
-		"ほかの ruleset なら branches を置けない":    {[]string{"r/common.json"}, setNone, ""},
-		"すべてでも1つでもなければ表せない":                {[]string{"r/deploy-admin.json", "r/deploy-develop.json"}, "", "を required とするデプロイブランチ [admin, develop] は、env を持つデプロイブランチのすべてでも1つでもなく、印の集合で表せません"},
-		"env を持たないデプロイブランチは表せない":           {[]string{"r/deploy-main.json"}, "", "を required とする ruleset のブランチ main が、branches.json の env を持つデプロイブランチにありません"},
-		"宣言に無いブランチは表せない":                   {[]string{"r/deploy-gone.json"}, "", "を required とする ruleset のブランチ gone が、branches.json の env を持つデプロイブランチにありません"},
-		"線とデプロイブランチの ruleset が混ざれば揃えられない":  {[]string{"r/lines.json", "r/deploy-develop.json"}, "", "を、対象の集合が違う ruleset が required としています"},
+		"env を持つデプロイブランチのすべてなら deploy-env": {[]string{"r/admin.json", "r/security.json", "r/develop.json"}, setDeployEnv, ""},
+		"1つのデプロイブランチなら deploy-env:<env>":   {[]string{"r/develop.json"}, "deploy-env:dev", ""},
+		"同じ ruleset が2度名指しても1つ":            {[]string{"r/develop.json", "r/develop.json"}, "deploy-env:dev", ""},
+		"線の ruleset なら gate":               {[]string{"r/release.json"}, setGate, ""},
+		"すべてでも1つでもなければ表せない":                {[]string{"r/admin.json", "r/develop.json"}, "", "を required とするデプロイブランチ [admin, develop] は、env を持つデプロイブランチのすべてでも1つでもなく、印の集合で表せません"},
+		"env を持たないデプロイブランチは表せない":           {[]string{"r/main.json"}, "", "を required とする ruleset main.json の名前が、線の役割 [release, hotfix] にも branches.json の env を持つデプロイブランチにもありません"},
+		"宣言に無いブランチは表せない":                   {[]string{"r/gone.json"}, "", "を required とする ruleset gone.json の名前が、線の役割 [release, hotfix] にも branches.json の env を持つデプロイブランチにもありません"},
+		"線とデプロイブランチの ruleset が混ざれば揃えられない":  {[]string{"r/release.json", "r/develop.json"}, "", "を、対象の集合が違う ruleset が required としています"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -2227,13 +2247,6 @@ func Test_wantSet(t *testing.T) {
 			assert.Contains(t, msg, c.wantMsg)
 		})
 	}
-}
-
-func Test_deployBranchOf(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, "develop", deployBranchOf("r/deploy-develop.json"))
-	assert.Equal(t, "log-archive", deployBranchOf(".github/settings/rulesets/deploy-log-archive.json"))
 }
 
 func Test_deploySet(t *testing.T) {
@@ -2295,7 +2308,7 @@ jobs:
 func Test_sourceJobFindings(t *testing.T) {
 	t.Parallel()
 
-	ctx := []requiredchecks.Context{{Name: "deploy-source-check-dev", File: "r/deploy-develop.json"}}
+	ctx := []requiredchecks.Context{{Name: "deploy-source-check-dev", File: "r/develop.json"}}
 	doc := func(t *testing.T, from, to string) wfDoc {
 		t.Helper()
 		src := sourceWorkflow
@@ -2364,14 +2377,14 @@ func Test_sourceJobFindings(t *testing.T) {
 	t.Run("ほかの宛先の出所の検査の context も同じ形を求める", func(t *testing.T) {
 		t.Parallel()
 		d := doc(t, "  deploy-source-check-dev:\n    runs-on: x\n", "  deploy-source-check-prd:\n    needs: other\n    runs-on: x\n")
-		got := messages(sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check-prd", File: "r/deploy-production.json"}}, []wfDoc{d}))
+		got := messages(sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check-prd", File: "r/production.json"}}, []wfDoc{d}))
 		assert.Contains(t, got, "出所の検査の job `deploy-source-check-prd` に needs: を置けません")
 	})
 
 	t.Run("required でない名前の job と、出所の検査でない required は対象にしない", func(t *testing.T) {
 		t.Parallel()
 		d := doc(t, "    steps:\n", "    needs: other\n    steps:\n")
-		assert.Empty(t, sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check-prd", File: "r/deploy-production.json"}, {Name: "line-gate", File: "r/deploy-develop.json"}}, []wfDoc{d}))
+		assert.Empty(t, sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check-prd", File: "r/production.json"}, {Name: "line-gate", File: "r/develop.json"}}, []wfDoc{d}))
 	})
 
 	// 宛先を区別しない共通の名前は出所の検査の context ではない。ruleset に戻されたときは、報告元の数の検査と
@@ -2379,7 +2392,7 @@ func Test_sourceJobFindings(t *testing.T) {
 	t.Run("接頭辞の無い deploy-source-check は出所の検査として照らさない", func(t *testing.T) {
 		t.Parallel()
 		d := doc(t, "  deploy-source-check-dev:\n    runs-on: x\n", "  deploy-source-check:\n    needs: other\n    runs-on: x\n")
-		assert.Empty(t, sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check", File: "r/deploy-develop.json"}}, []wfDoc{d}))
+		assert.Empty(t, sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check", File: "r/develop.json"}}, []wfDoc{d}))
 	})
 }
 
@@ -2455,20 +2468,23 @@ func Test_sourceEnvFindings(t *testing.T) {
 func Test_oneDeployBranch(t *testing.T) {
 	t.Parallel()
 
+	b := branchdecl.Branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "develop", Env: "dev"}}}
+
 	for name, c := range map[string]struct {
 		files []string
 		want  bool
 	}{
-		"デプロイブランチの ruleset 1つなら真":    {[]string{"r/deploy-develop.json"}, true},
-		"同じ ruleset が2度名指しても真":       {[]string{"r/deploy-develop.json", "r/deploy-develop.json"}, true},
-		"デプロイブランチの ruleset 2つなら偽":    {[]string{"r/deploy-develop.json", "r/deploy-admin.json"}, false},
-		"線の ruleset なら偽":             {[]string{"r/lines.json"}, false},
-		"線とデプロイブランチの ruleset が混ざれば偽": {[]string{"r/lines.json", "r/deploy-develop.json"}, false},
+		"デプロイブランチの ruleset 1つなら真":    {[]string{"r/develop.json"}, true},
+		"同じ ruleset が2度名指しても真":       {[]string{"r/develop.json", "r/develop.json"}, true},
+		"デプロイブランチの ruleset 2つなら偽":    {[]string{"r/develop.json", "r/admin.json"}, false},
+		"線の ruleset なら偽":             {[]string{"r/release.json"}, false},
+		"線とデプロイブランチの ruleset が混ざれば偽": {[]string{"r/release.json", "r/develop.json"}, false},
 		"ruleset が無ければ偽":             {nil, false},
+		"宣言に無い名前の ruleset なら偽":       {[]string{"r/gone.json"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, oneDeployBranch(c.files))
+			assert.Equal(t, c.want, oneDeployBranch(c.files, b))
 		})
 	}
 }
@@ -2891,9 +2907,8 @@ func Test_branchMarkerFindings(t *testing.T) {
 	identity := func(s string) string { return s }
 
 	for name, c := range map[string]struct{ line, set, want string }{
-		"印が無い":           {line: "", set: setGate, want: "生成した一覧ではありません"},
-		"branches を置けない": {line: " # branch-set: gate", set: setNone, want: "印の集合で表せません"},
-		"印の集合が違う":        {line: " # branch-set: other", set: setGate, want: "印は `# branch-set: gate` にします（実際: other）"},
+		"印が無い":    {line: "", set: setGate, want: "生成した一覧ではありません"},
+		"印の集合が違う": {line: " # branch-set: other", set: setGate, want: "印は `# branch-set: gate` にします（実際: other）"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
