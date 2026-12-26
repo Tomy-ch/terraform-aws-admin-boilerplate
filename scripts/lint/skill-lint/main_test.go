@@ -50,12 +50,13 @@ func Test_run(t *testing.T) {
 		t.Run("違反が無ければ件数を添えて成功する", func(t *testing.T) {
 			t.Parallel()
 			files := soundRepo()
+			files[".claude/skills/commit/references/note.md"] = ""
 			files[".claude/skills/cluster-worker/SKILL.md"] = "`/commit`\n"
 			files[".codex/skills/cluster-worker/SKILL.md"] = "---\nname: cluster-worker\ndescription: 説明\n---\n"
 			files[".codex/skills/cluster-worker/"+codexSkillMeta] = "interface:\n  display_name: cluster-worker\n  short_description: 説明\n"
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, nil))
-			assert.Equal(t, "✅ skill-lint: 文書 4 件の参照 7 件と、役の本文 2 件の make の参照 2 件が実在し、スキル 2 件・エージェント 1 件が両方の環境に揃っていることを確認しました\n", out.String())
+			assert.Equal(t, "✅ skill-lint: 文書 5 件の参照 7 件と、役の本文 2 件の make の参照 2 件が実在し、スキル 2 件・エージェント 1 件が両方の環境に揃っていることを確認しました\n", out.String())
 		})
 
 		t.Run("スキルとエージェントを別々に数える", func(t *testing.T) {
