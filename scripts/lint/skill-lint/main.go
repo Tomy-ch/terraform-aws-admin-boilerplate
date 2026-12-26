@@ -215,7 +215,7 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 	}{{claudeTree, inv.skills.claude}, {codexTree, inv.skills.codex}} {
 		f, docs, n, err := checkTree(*root, t.tree, t.skills, roots, targets)
 		if err != nil {
-			return err
+			return withFindings(out, findings, err)
 		}
 		findings = append(findings, f...)
 		docCount += docs

@@ -357,6 +357,14 @@ func Test_run(t *testing.T) {
 				want:    errNoReference,
 				wantOut: "  .codex/agents/reviewer.toml の developer_instructions\n    :1  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
 			},
+			"Codex の側の文書に参照が無く、Claude Code の側の文書に誤った target が在る": {
+				mutate: func(f map[string]string) {
+					f[".claude/skills/commit/SKILL.md"] = "`make no-such`\n"
+					f[".codex/skills/commit/SKILL.md"] = "---\nname: commit\ndescription: 説明\n---\n散文だけ\n"
+				},
+				want:    errNoReference,
+				wantOut: "  .claude/skills/commit/SKILL.md\n    :1  存在しない make ターゲットを参照しています: `make no-such`",
+			},
 		}
 		for name, tt := range hidden {
 			t.Run(name+"なら、番兵で返す前に違反を出す", func(t *testing.T) {
@@ -595,7 +603,7 @@ func Test_checkTree(t *testing.T) {
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 
-		t.Run("文書が読めなければエラーを返す", func(t *testing.T) {
+		t.Run("SKILL.md が読めなければ、節の読み取りでエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			testenv.RequireNonRoot(t, "root は読み取りの権限を落としても読めてしまう")
 			root := fixture(t, map[string]string{".codex/skills/commit/SKILL.md": "`$commit`\n"})
