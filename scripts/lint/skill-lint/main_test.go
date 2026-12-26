@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -365,6 +366,24 @@ func Test_run(t *testing.T) {
 				want:    errNoReference,
 				wantOut: "  .claude/skills/commit/SKILL.md\n    :1  存在しない make ターゲットを参照しています: `make no-such`",
 			},
+			"Codex の役の片方がキーを欠き、もう片方が TOML として読めない": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+					f[".codex/agents/solo.toml"] = "name = \n"
+				},
+				want:    errInvalidTOML,
+				wantOut: "  .codex/agents/reviewer.toml\n    :0  エージェントの宣言に `developer_instructions` がありません",
+			},
+			"同じ環境の先の文書に誤った target が在り、後の文書の名指す見出しの文書が読めない": {
+				mutate: func(f map[string]string) {
+					f[".claude/skills/commit/SKILL.md"] = "`make no-such`\n"
+					f[".claude/skills/commit/references/a.md"] = "`references/b.md` の `## 無い`\n"
+					f[".claude/skills/commit/references/b.md/.keep"] = ""
+				},
+				want:    syscall.EISDIR,
+				wantOut: "  .claude/skills/commit/SKILL.md\n    :1  存在しない make ターゲットを参照しています: `make no-such`",
+			},
 		}
 		for name, tt := range hidden {
 			t.Run(name+"なら、番兵で返す前に違反を出す", func(t *testing.T) {
@@ -377,6 +396,21 @@ func Test_run(t *testing.T) {
 				assert.Contains(t, out.String(), tt.wantOut)
 			})
 		}
+
+		t.Run("Codex のスキルの宣言が読めなければ、先に見つけたスキルの違反を出してからエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "root は読み取りの権限を落としても読めてしまう")
+			files := soundRepo()
+			files[".codex/skills/commit/"+codexSkillMeta] = ""
+			files[".claude/skills/solo/SKILL.md"] = "`/commit`\n"
+			files[".codex/skills/solo/SKILL.md"] = "---\nname: solo\ndescription: 説明\n---\n"
+			root := fixture(t, files)
+			require.NoError(t, os.Chmod(filepath.Join(root, ".codex", "skills", "solo", "SKILL.md"), 0o000))
+			var out bytes.Buffer
+			require.ErrorIs(t, run([]string{"-root", root}, &out, nil), fs.ErrPermission)
+			assert.Contains(t, out.String(), "検査はこの後のエラーで打ち切りました")
+			assert.Contains(t, out.String(), "`interface` が mapping ではありません")
+		})
 
 		t.Run("例外の表の理由が空ならエラーを返す", func(t *testing.T) {
 			t.Parallel()
