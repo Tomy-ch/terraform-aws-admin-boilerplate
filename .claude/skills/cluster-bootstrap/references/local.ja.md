@@ -124,6 +124,19 @@
 
 - network は、その worktree の compose project のものである。`/submit-pr` の Step 10 のコマンドで、「merge 可」の前と、片付けのときに
   消す。container がつながっているものは残る。他の窓の分まで消す prune はしない。
+- 片付けのときは、その project のイメージと volume も、worktree の中で消す。共有のものは、名前の絞り込みで残る。compose は、共有の
+  イメージや volume にも作った project の label を付けるので、`docker compose down --rmi local -v` では消えてしまう。
+
+  ```sh
+  project=$(docker compose config --format json | jq -r '.name // empty')
+  if [ -n "$project" ]; then
+    docker image ls --filter "label=com.docker.compose.project=$project" --filter "reference=$project-*" --format '{{.Repository}}:{{.Tag}}' |
+      while read -r i; do docker image rm "$i"; done
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "name=^${project}_" |
+      while read -r v; do docker volume rm "$v"; done
+  fi
+  ```
+
 - `tmp/closed-loop/staged/` に打刻が残っていれば、報告に書く。hook が回収するのは、その worktree で窓を /compact したか閉じたときで、よそへ
   移ったときではない。よそへ写したものは読まれない。統括は、そのディレクトリが空になってから worktree を外す。
 - 残ってよい未追跡の道具の作業場所は `.mise/` などである。

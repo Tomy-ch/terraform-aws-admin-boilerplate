@@ -244,8 +244,9 @@ Add the lines that `local.md` *Lines added to the merge report* gives, in the ca
   Use the resources of `local.md` *Serial resources* from one window at a time.
 - In a session whose tool versions differ from the repository's declaration, do not run local verification; leave it to
   CI. Do not install or uninstall anything.
-- **Delete the docker networks your work made as soon as it needs them no more, at the latest before `merge 可`**, by name, as
-  `local.md` *Steps added to the cleanup* says. Never prune, and leave one that a container is attached to. A later run makes it again.
+- **Delete the docker resources your work made, as `local.md` *Steps added to the cleanup* says**: networks as soon as the work needs
+  them no more, at the latest before `merge 可`; images and volumes in the cleanup (§10), since a run during the work would rebuild them.
+  Never prune, never force, and leave what a container uses or other worktrees share.
 - In the report, list the checks you ran locally separately from those left to CI. Do not write "all hooks passed".
 - What to look at before handing back the head, and the pitfalls per area, are in
   the files of `local.md` *Local files*.
