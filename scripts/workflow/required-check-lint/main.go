@@ -93,7 +93,7 @@ func gitLsFiles(root string) ([]string, error) {
 func run(args []string, files func() ([]string, error), out io.Writer) error {
 	fs := flag.NewFlagSet("required-check-lint", flag.ContinueOnError)
 	fs.SetOutput(out)
-	rulesetsDir := fs.String("rulesets", defaultRulesetsDir, "役割ごとの ruleset の宣言を置くディレクトリ")
+	rulesetsDir := fs.String("rulesets", defaultRulesetsDir, "保護対象の種類ごとの ruleset の宣言を置くディレクトリ")
 	checksPath := fs.String("checks", checksdecl.File, "検査と path の対応の宣言のパス")
 	branchesPath := fs.String("branches", branchdecl.File, "分岐のパターンの宣言のパス")
 	workflowsDir := fs.String("workflows", defaultWorkflowsDir, "workflow を探すディレクトリ")

@@ -18,7 +18,7 @@ func decodeAny(t *testing.T, s string) map[string]any {
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ JSON の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
 const wantRulesetJSON = `{
-  "name": "lines",
+  "name": "hotfix",
   "enforcement": "active",
   "rules": [
     {"type": "deletion"},
@@ -30,7 +30,7 @@ const wantRulesetJSON = `{
 // liveRulesetJSON は wantRulesetJSON と一致する実態。応答にだけ在るキーと、順序の違いを含む。
 const liveRulesetJSON = `{
   "id": 7,
-  "name": "lines",
+  "name": "hotfix",
   "enforcement": "active",
   "source": "o/r",
   "rules": [
@@ -47,9 +47,9 @@ func Test_diff_findings(t *testing.T) {
 
 	d := diff{
 		Rulesets: []rulesetDiff{
-			{Name: "common", Findings: []string{"r1"}, Exceptions: []string{"承認者数"}},
-			{Name: "lines"},
-			{Name: "deploy-main", Findings: []string{"r2", "r3"}},
+			{Name: "release", Findings: []string{"r1"}, Exceptions: []string{"承認者数"}},
+			{Name: "hotfix"},
+			{Name: "main", Findings: []string{"r2", "r3"}},
 		},
 		UndeclaredRulesets: []string{"old"},
 		Envs:               []envDiff{{Name: "e", Findings: []string{"f1", "f2"}}},
@@ -58,9 +58,9 @@ func Test_diff_findings(t *testing.T) {
 	t.Run("宣言の ruleset・宣言に無い ruleset・environment・宣言に無い environment の順に1行ずつ並べる", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{
-			"ruleset common: r1",
-			"ruleset deploy-main: r2",
-			"ruleset deploy-main: r3",
+			"ruleset release: r1",
+			"ruleset main: r2",
+			"ruleset main: r3",
 			"ruleset old: 宣言に無い ruleset が実在します",
 			"environment e: f1",
 			"environment e: f2",
@@ -80,15 +80,15 @@ func Test_diff_exceptions(t *testing.T) {
 	t.Run("ruleset の名前を前置し、宣言の順に並べる", func(t *testing.T) {
 		t.Parallel()
 		d := diff{Rulesets: []rulesetDiff{
-			{Name: "common", Findings: []string{"ほかのずれ"}, Exceptions: []string{"e1"}},
-			{Name: "lines", Exceptions: []string{"e2"}},
+			{Name: "release", Findings: []string{"ほかのずれ"}, Exceptions: []string{"e1"}},
+			{Name: "hotfix", Exceptions: []string{"e2"}},
 		}}
-		assert.Equal(t, []string{"ruleset common: e1", "ruleset lines: e2"}, d.exceptions())
+		assert.Equal(t, []string{"ruleset release: e1", "ruleset hotfix: e2"}, d.exceptions())
 	})
 
 	t.Run("例外が無ければ空", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, diff{Rulesets: []rulesetDiff{{Name: "common", Findings: []string{"x"}}}}.exceptions())
+		assert.Empty(t, diff{Rulesets: []rulesetDiff{{Name: "release", Findings: []string{"x"}}}}.exceptions())
 	})
 }
 
@@ -96,14 +96,14 @@ func Test_computeDiff(t *testing.T) {
 	t.Parallel()
 
 	want := desired{
-		Rulesets: []desiredRuleset{{Name: "lines", Body: decodeAny(t, wantRulesetJSON)}},
+		Rulesets: []desiredRuleset{{Name: "hotfix", Body: decodeAny(t, wantRulesetJSON)}},
 		Envs: []desiredEnv{
 			{Name: "a-plan", Patterns: []string{"main", pullRequestRef}},
 			{Name: "copilot"},
 		},
 	}
 	matching := live{
-		Rulesets: map[string]liveRuleset{"lines": {ID: 7, Body: decodeAny(t, liveRulesetJSON)}},
+		Rulesets: map[string]liveRuleset{"hotfix": {ID: 7, Body: decodeAny(t, liveRulesetJSON)}},
 		Envs: map[string]liveEnv{
 			"a-plan":  {CanAdminsBypass: boolPtr(false), Policy: &customOnly, Patterns: map[string]int64{"main": 1, pullRequestRef: 2}},
 			"copilot": {CanAdminsBypass: boolPtr(false)},
@@ -121,7 +121,7 @@ func Test_computeDiff(t *testing.T) {
 		t.Parallel()
 		d := computeDiff(want, matching)
 		require.Len(t, d.Rulesets, 1)
-		assert.Equal(t, "lines", d.Rulesets[0].Name)
+		assert.Equal(t, "hotfix", d.Rulesets[0].Name)
 		assert.Equal(t, int64(7), d.Rulesets[0].ID)
 		assert.False(t, d.Rulesets[0].Missing)
 	})
@@ -130,11 +130,11 @@ func Test_computeDiff(t *testing.T) {
 		t.Parallel()
 		w := want
 		w.Rulesets = append([]desiredRuleset{}, want.Rulesets...)
-		w.Rulesets = append(w.Rulesets, desiredRuleset{Name: "common", Body: decodeAny(t, wantRulesetJSON)})
+		w.Rulesets = append(w.Rulesets, desiredRuleset{Name: "release", Body: decodeAny(t, wantRulesetJSON)})
 		d := computeDiff(w, matching)
 		require.Len(t, d.Rulesets, 2)
 		assert.True(t, d.Rulesets[1].Missing)
-		assert.Equal(t, []string{"ruleset common: 宣言の ruleset が実在しません"}, d.findings())
+		assert.Equal(t, []string{"ruleset release: 宣言の ruleset が実在しません"}, d.findings())
 	})
 
 	t.Run("宣言に無い ruleset を UndeclaredRulesets へ渡す", func(t *testing.T) {
@@ -159,10 +159,10 @@ func Test_computeDiff(t *testing.T) {
 		got := matching
 		body := decodeAny(t, liveRulesetJSON)
 		delete(body, "bypass_actors")
-		got.Rulesets = map[string]liveRuleset{"lines": {ID: 7, Body: body}}
+		got.Rulesets = map[string]liveRuleset{"hotfix": {ID: 7, Body: body}}
 		d := computeDiff(want, got)
 		assert.Empty(t, d.findings())
-		assert.Equal(t, []string{"ruleset lines の bypass_actors（write 権限の無い読み取りには返らない）"}, d.Unobserved)
+		assert.Equal(t, []string{"ruleset hotfix の bypass_actors（write 権限の無い読み取りには返らない）"}, d.Unobserved)
 	})
 
 	t.Run("承認者を宣言した environment を所有者の ID で照らす", func(t *testing.T) {
@@ -749,8 +749,8 @@ func Test_planRequests(t *testing.T) {
 
 	want := desired{
 		Rulesets: []desiredRuleset{
-			{Name: "common", Body: map[string]any{"name": "common"}},
-			{Name: "lines", Body: map[string]any{"name": "lines"}},
+			{Name: "release", Body: map[string]any{"name": "release"}},
+			{Name: "hotfix", Body: map[string]any{"name": "hotfix"}},
 		},
 		Envs: []desiredEnv{{Name: "a plan", Patterns: []string{"main"}}, {Name: "copilot"}},
 	}
@@ -764,7 +764,7 @@ func Test_planRequests(t *testing.T) {
 	t.Run("ruleset と environments のどちらでもなければ、どちらの差分も送らない", func(t *testing.T) {
 		t.Parallel()
 		d := diff{
-			Rulesets: []rulesetDiff{{Name: "common", Missing: true, Findings: []string{"x"}}},
+			Rulesets: []rulesetDiff{{Name: "release", Missing: true, Findings: []string{"x"}}},
 			Envs:     []envDiff{{Name: "copilot", Put: true, Findings: []string{"x"}}},
 		}
 		assert.Empty(t, planRequests(d, want, "o/r", onlyVulnerabilityReporting))
@@ -773,46 +773,46 @@ func Test_planRequests(t *testing.T) {
 
 	t.Run("environments だけを対象にすると ruleset の差分を送らない", func(t *testing.T) {
 		t.Parallel()
-		d := diff{Rulesets: []rulesetDiff{{Name: "common", Missing: true, Findings: []string{"x"}}}}
+		d := diff{Rulesets: []rulesetDiff{{Name: "release", Missing: true, Findings: []string{"x"}}}}
 		assert.Empty(t, planRequests(d, want, "o/r", onlyEnvironments))
 	})
 
 	t.Run("ruleset が無ければ POST で作る", func(t *testing.T) {
 		t.Parallel()
-		reqs := planRequests(diff{Rulesets: []rulesetDiff{{Name: "lines", Missing: true, Findings: []string{"x"}}}}, want, "o/r", onlyRuleset)
+		reqs := planRequests(diff{Rulesets: []rulesetDiff{{Name: "hotfix", Missing: true, Findings: []string{"x"}}}}, want, "o/r", onlyRuleset)
 		assert.Equal(t, []request{{Method: "POST", Path: "/repos/o/r/rulesets", Body: want.Rulesets[1].Body}}, reqs)
 	})
 
 	t.Run("ruleset がずれていれば PUT で置き換える", func(t *testing.T) {
 		t.Parallel()
-		reqs := planRequests(diff{Rulesets: []rulesetDiff{{Name: "common", ID: 3, Findings: []string{"x"}}}}, want, "o/r", onlyRuleset)
+		reqs := planRequests(diff{Rulesets: []rulesetDiff{{Name: "release", ID: 3, Findings: []string{"x"}}}}, want, "o/r", onlyRuleset)
 		assert.Equal(t, []request{{Method: "PUT", Path: "/repos/o/r/rulesets/3", Body: want.Rulesets[0].Body}}, reqs)
 	})
 
 	t.Run("ruleset のずれが決定7 の例外だけでも PUT で置き換える", func(t *testing.T) {
 		t.Parallel()
-		reqs := planRequests(diff{Rulesets: []rulesetDiff{{Name: "common", ID: 3, Exceptions: []string{"x"}}}}, want, "o/r", onlyRuleset)
+		reqs := planRequests(diff{Rulesets: []rulesetDiff{{Name: "release", ID: 3, Exceptions: []string{"x"}}}}, want, "o/r", onlyRuleset)
 		assert.Equal(t, []request{{Method: "PUT", Path: "/repos/o/r/rulesets/3", Body: want.Rulesets[0].Body}}, reqs)
 	})
 
 	t.Run("ruleset ごとに、無いものは POST、ずれたものは PUT を宣言の順に組み、一致するものは送らない", func(t *testing.T) {
 		t.Parallel()
 		w := want
-		w.Rulesets = append(append([]desiredRuleset{}, want.Rulesets...), desiredRuleset{Name: "deploy-main", Body: map[string]any{"name": "deploy-main"}})
+		w.Rulesets = append(append([]desiredRuleset{}, want.Rulesets...), desiredRuleset{Name: "main", Body: map[string]any{"name": "main"}})
 		d := diff{Rulesets: []rulesetDiff{
-			{Name: "common", ID: 3, Findings: []string{"x"}},
-			{Name: "lines", ID: 4},
-			{Name: "deploy-main", Missing: true, Findings: []string{"x"}},
+			{Name: "release", ID: 3, Findings: []string{"x"}},
+			{Name: "hotfix", ID: 4},
+			{Name: "main", Missing: true, Findings: []string{"x"}},
 		}}
 		assert.Equal(t, []request{
-			{Method: "PUT", Path: "/repos/o/r/rulesets/3", Body: map[string]any{"name": "common"}},
-			{Method: "POST", Path: "/repos/o/r/rulesets", Body: map[string]any{"name": "deploy-main"}},
+			{Method: "PUT", Path: "/repos/o/r/rulesets/3", Body: map[string]any{"name": "release"}},
+			{Method: "POST", Path: "/repos/o/r/rulesets", Body: map[string]any{"name": "main"}},
 		}, planRequests(d, w, "o/r", onlyRuleset))
 	})
 
 	t.Run("宣言に無い ruleset を消す要求は組まない", func(t *testing.T) {
 		t.Parallel()
-		d := diff{Rulesets: []rulesetDiff{{Name: "common", ID: 3}}, UndeclaredRulesets: []string{"old"}}
+		d := diff{Rulesets: []rulesetDiff{{Name: "release", ID: 3}}, UndeclaredRulesets: []string{"old"}}
 		assert.Empty(t, planRequests(d, want, "o/r", onlyRuleset))
 	})
 
@@ -825,7 +825,7 @@ func Test_planRequests(t *testing.T) {
 	t.Run("environment を PUT し、パターンを消してから足す", func(t *testing.T) {
 		t.Parallel()
 		d := diff{
-			Rulesets: []rulesetDiff{{Name: "common", Findings: []string{"ruleset は対象外"}}},
+			Rulesets: []rulesetDiff{{Name: "release", Findings: []string{"ruleset は対象外"}}},
 			Envs: []envDiff{
 				{Name: "a plan", Put: true, AddPatterns: []string{"main"}, RemovePatterns: []int64{4}, Findings: []string{"x"}},
 				{Name: "copilot", Put: true, Findings: []string{"x"}},

@@ -12,7 +12,7 @@
 | 窓の名前に付ける略称 | `tabp` |
 | 活きたリリース線を返す命令 | `make -s base-branch`。何も出なければ fetch を疑う。GitHub の既定のブランチは遅れていることがある |
 | 保護ブランチのパターン | `.github/settings/branches.json` |
-| ruleset | `.github/settings/rulesets/common.json`: merge の方式は merge だけ。push で承認は外れる。code owner の在るパス（`.github/CODEOWNERS`）を変える PR（pin のファイルを変える Dependabot の PR など）は、その承認を待つことがある。承認するのは所有者で、待っているかは PR ごとに見る。`.github/settings/rulesets/lines.json`: リリース線は最新の base を求めない |
+| ruleset | `.github/settings/rulesets/` のどの ruleset も: merge の方式は merge だけ。push で承認は外れる。code owner の在るパス（`.github/CODEOWNERS`）を変える PR（pin のファイルを変える Dependabot の PR など）は、その承認を待つことがある。承認するのは所有者で、待っているかは PR ごとに見る。どれも最新の base を求めない |
 | commit message の検査 | `commitlint.config.js` |
 
 ## AGENTS.md の節

@@ -55,11 +55,11 @@ var treeBranches = branchdecl.Branches{
 // validTree は、すべての不変条件を満たす最小の木。ケースは、ここから1か所だけを差し替える。
 func validTree() map[string]string {
 	return map[string]string{
-		"rulesets/common.json": `{"rules": [{"type": "deletion"}]}`,
 		"branches.json": `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "main", "release_base": true}],
   "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`,
-		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}]}}]}`,
-		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check-admin"}, {"context": "line-gate"}]}}]}`,
+		"rulesets/release.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}]}}]}`,
+		"rulesets/hotfix.json":  `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}]}}]}`,
+		"rulesets/admin.json":   `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check-admin"}, {"context": "line-gate"}]}}]}`,
 		"checks.json": `{"checks": [
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
   {"name": "b", "workflow": "b.yaml", "paths": ["x/**", ".github/workflows/b.yaml"], "scope": "change", "required": true}
@@ -435,7 +435,7 @@ func Test_run(t *testing.T) {
 			root := writeFixture(t, validTree())
 			var out bytes.Buffer
 			require.NoError(t, run(runArgs(root), treeFiles, &out))
-			assert.Contains(t, out.String(), "ruleset の required context 3 件、検査 2 件と workflow 6 件")
+			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 2 件と workflow 6 件")
 		})
 
 		t.Run("go-modules の action が在れば、plan の判定の job は判定の step より前に正本と同じ download の step を持てる", func(t *testing.T) {
@@ -548,17 +548,36 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "job `extra-plan` は Pull Request で make ci-plan-dev-workload を走らせますが")
 		})
 
-		t.Run("線の ruleset の違反は、-rulesets のディレクトリの lines.json へ報告する", func(t *testing.T) {
+		t.Run("線の ruleset の違反は、-rulesets のディレクトリの、その線のファイルへ報告する", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, treeWith(map[string]string{
-				"rulesets/lines.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}, {"context": "build"}]}}]}`,
-				"wf/ci.yaml":          "on:\n  pull_request:\njobs:\n  build:\n    runs-on: x\n",
+				"rulesets/hotfix.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}, {"context": "build"}]}}]}`,
+				"wf/ci.yaml":           "on:\n  pull_request:\njobs:\n  build:\n    runs-on: x\n",
 			}))
 			var out bytes.Buffer
 			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "2 件の不整合", "ci.yaml が宣言に無いまま線への Pull Request で起動することも挙げる")
-			assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", "lines.json")+"\n")
+			assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", "hotfix.json")+"\n")
 			assert.Contains(t, out.String(), "（実際: [ci-gate, build]）")
+		})
+
+		for _, name := range []string{"release.json", "hotfix.json"} {
+			t.Run("線の役割の ruleset の "+name+" が無ければ、そのファイルの違反として落ちる", func(t *testing.T) {
+				t.Parallel()
+				root := writeFixture(t, treeWith(map[string]string{"rulesets/" + name: ""}))
+				var out bytes.Buffer
+				require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
+				assert.Contains(t, out.String(), "1 件の不整合")
+				assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", name)+"\n")
+			})
+		}
+
+		t.Run("線の役割にもデプロイブランチにも無い名前の ruleset があれば落ちる", func(t *testing.T) {
+			t.Parallel()
+			root := writeFixture(t, treeWith(map[string]string{"rulesets/common.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci-gate"}]}}]}`}))
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "ruleset common.json の名前が、線の役割")
 		})
 
 		t.Run("検査の paths の pattern が木のどのファイルにも当たらなければ落ちる", func(t *testing.T) {
@@ -592,12 +611,13 @@ func Test_run(t *testing.T) {
 			files map[string]string
 			want  error
 		}{
-			"rulesets/ が無ければ読めない":       {map[string]string{"rulesets/common.json": "", "rulesets/lines.json": "", "rulesets/deploy-admin.json": ""}, requiredchecks.ErrRead},
-			"rulesets/ が空なら0件":          {map[string]string{"rulesets/lines.json": "", "rulesets/deploy-admin.json": "", "rulesets/README.md": "x", "rulesets/common.json": ""}, requiredchecks.ErrNone},
-			"checks.json が無ければ読めない":     {map[string]string{"checks.json": ""}, checksdecl.ErrDecl},
-			"checks.json を解釈できなければ読めない": {map[string]string{"checks.json": "nope"}, checksdecl.ErrDecl},
-			"検査が0件なら0件":                 {map[string]string{"checks.json": `{"checks": []}`}, checksdecl.ErrNoChecks},
-			"線の検証の検査が0件なら0件":            {map[string]string{"checks.json": `{"checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "change", "required": true}]}`}, checksdecl.ErrNoChecks},
+			"rulesets/ が無ければ読めない":               {map[string]string{"rulesets/release.json": "", "rulesets/hotfix.json": "", "rulesets/admin.json": ""}, requiredchecks.ErrRead},
+			"rulesets/ が空なら0件":                  {map[string]string{"rulesets/release.json": "", "rulesets/hotfix.json": "", "rulesets/admin.json": "", "rulesets/README.md": "x"}, requiredchecks.ErrNone},
+			"required を持たない ruleset が1つでもあれば0件": {map[string]string{"rulesets/hotfix.json": `{"rules": [{"type": "deletion"}]}`}, requiredchecks.ErrNone},
+			"checks.json が無ければ読めない":             {map[string]string{"checks.json": ""}, checksdecl.ErrDecl},
+			"checks.json を解釈できなければ読めない":         {map[string]string{"checks.json": "nope"}, checksdecl.ErrDecl},
+			"検査が0件なら0件":                         {map[string]string{"checks.json": `{"checks": []}`}, checksdecl.ErrNoChecks},
+			"線の検証の検査が0件なら0件":                    {map[string]string{"checks.json": `{"checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "change", "required": true}]}`}, checksdecl.ErrNoChecks},
 			// 宛先ごとの印の集合は branches.json で展開する。読めないまま通すと、起動先と required の宛先を照らさない。
 			"branches.json を解釈できなければ読めない": {map[string]string{"branches.json": "nope"}, branchdecl.ErrDeclaration},
 		} {

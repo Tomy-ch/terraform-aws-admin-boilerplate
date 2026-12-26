@@ -44,9 +44,9 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | `ruleset` | デプロイブランチと各線（`<接頭辞>**`）。ruleset が保護する集合と同じ | `branches:` |
 | `deploy` | デプロイブランチ | `branches:`、`contains(fromJSON('[...]'), <ref>)` を持つ `if:` |
 | `lines` | 各線（`<接頭辞>**`） | `branches:`、`(startsWith(<ref>, '<接頭辞>') \|\| ...)` を持つ `if:` |
-| `gate` | 各線（`<接頭辞>**`）。線の ruleset（`lines`）の対象と同じ | `branches:` |
-| `deploy-env` | env を持つデプロイブランチ。その ruleset（`deploy-<branch>`）の対象を合わせたものと同じ | `branches:` |
-| `deploy-env:<env>` | env `<env>` を apply するデプロイブランチ1つ。その ruleset（`deploy-<branch>`）の対象と同じ | `branches:` |
+| `gate` | 各線（`<接頭辞>**`）。線の ruleset（`release`・`hotfix`）の対象を合わせたものと同じ | `branches:` |
+| `deploy-env` | env を持つデプロイブランチ。その ruleset（`<branch>`）の対象を合わせたものと同じ | `branches:` |
+| `deploy-env:<env>` | env `<env>` を apply するデプロイブランチ1つ。その ruleset（`<branch>`）の対象と同じ | `branches:` |
 | `release-base-lines` | release_base のデプロイブランチと各線（`<接頭辞>**`）。知識グラフを公開する workflow の起動条件。`scripts/toolchain/graphify-share` は同じ宣言から、このうち版の形の線だけを公開ブランチとして読む | `branches:` |
 
 印の無い `branches:` / `branches-ignore:` の一覧（apply の workflow のものを除く）と、ブランチの名前か ref を値に持つ
@@ -57,7 +57,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 ## Pull Request の gate
 
 線（印 `# branch-set: gate`）宛の Pull Request の検査は、`ci-gate.yaml` の job `ci-gate` が1つの context で
-判定する（ADR-0603 決定17・18）。線の ruleset（`lines`）が required とするのは
+判定する（ADR-0603 決定17・18）。線の ruleset（`release`・`hotfix`）が required とするのは
 `ci-gate` だけである。どの検査をどの path で走らせるかは [`checks.json`](../settings/checks.json) が持つ（キーの意味は
 [`.github/settings/README.md`](../settings/README.md) の「checks.json」）。判定は `scripts/release/ci-gate`（`poll`）が持つ。
 
@@ -117,7 +117,7 @@ workflow から走る）。`line-verify.yaml`（印 `# branch-set: lines`）は�
 
 - 合格は、それらの検査の run がすべて `success` のときだけである。push 以外のイベントと、線でない ref では失敗する
 - 同じ線へ後の push が来ると、前の push の各検査の run と `line-verify.yaml` の run は取り消される
-- デプロイブランチの ruleset（`deploy-<branch>`）は `line-gate` を required とし、`ci-gate` を required と
+- デプロイブランチごとの ruleset（`<branch>`）は `line-gate` を required とし、`ci-gate` を required と
   しない。昇格の Pull Request の head は線の先頭の commit で、その push の `line-gate` を待つ。線の先頭に
   ならなかった commit と run を取り消された commit は、線への push の線の検証の成功を持たず、デプロイブランチへ入らない。
   required の check は名前と報告元の app でしか照合されないので、`deploy-source-check-<env>` は名前ではなく run で
@@ -139,7 +139,7 @@ check-run を、昇格が待つ `line-gate` の context に混ぜないためで
 ### デプロイブランチへの経路
 
 宛先ごとの `deploy-gate-<env>.yaml`（印 `# branch-set: deploy-env:<env>`）は、env `<env>` のデプロイブランチ宛の
-Pull Request で起動し、その ruleset（`deploy-<branch>`）が直接 required とする、宛先に依る context（出所の検査と
+Pull Request で起動し、その ruleset（`<branch>`）が直接 required とする、宛先に依る context（出所の検査と
 plan の判定）を、native の job で報告する。`deploy-gate.yaml`（印 `# branch-set: deploy-env`）は、すべての宛先に
 共通のものを報告する。
 reusable workflow の中の job の context には caller の名前が前に付き、required の名前と合わない。昇格の
@@ -190,8 +190,8 @@ ruleset が直接 required とする context は、merge の前に**報告され
 
 - 直接 required とする各 context を報告する job がちょうど1つあり、reusable workflow を呼ばず、`name:` を持たず、
   その workflow が `workflow_call` を持たず、`pull_request` が上の形であること。`branches:` を置くなら、その印の
-  集合は context を required とする ruleset の対象と同じもの（`lines` は `gate`、`deploy-<branch>` のすべてが required と
-  するなら `deploy-env`、1つの `deploy-<branch>` だけなら `deploy-env:<その env>`）であること。`deploy-<branch>` の ruleset が required とする context の workflow は、`pull_request` の `types` に
+  集合は context を required とする ruleset の対象と同じもの（線の ruleset は `gate`、デプロイブランチの ruleset のすべてが required と
+  するなら `deploy-env`、1つだけなら `deploy-env:<その env>`）であること。デプロイブランチの ruleset が required とする context の workflow は、`pull_request` の `types` に
   `opened`・`synchronize`・`reopened`・`edited` を持つこと
 - 線の ruleset の required が `ci-gate` の1つだけであること
 - 自身で起動する検査の workflow と、`removal-gate.yaml`・`plan-gate.yaml` の check-triggers の印の間（起動の条件・run の題・workflow の
@@ -299,9 +299,9 @@ identity root と workload root を plan する。置き場は2つある。
 | job | 起動 | 判定 |
 | --- | --- | --- |
 | `terraform-plan.yaml` の `plan-admin`（identity root と workload root を、この順に1つの job で plan する） | `plan-gate.yaml` が `call-terraform-plan-admin` で呼ぶ（`checks.json` の `terraform-plan-admin`）。`plan_env` が `admin` なので、base が `admin` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
-| `deploy-gate-admin.yaml` の `run-plan-admin-identity`・`run-plan-admin-workload` | デプロイブランチ `admin` 宛の Pull Request。path で絞らない —— AWS の側の状態は、どのファイルを変えたかと無関係に plan を変える | 同じ workflow の判定の job `plan-admin-identity`・`plan-admin-workload` を、`deploy-admin` の ruleset が直接 required とする（`checks.json` の `terraform-plan-admin` の `contexts`） |
+| `deploy-gate-admin.yaml` の `run-plan-admin-identity`・`run-plan-admin-workload` | デプロイブランチ `admin` 宛の Pull Request。path で絞らない —— AWS の側の状態は、どのファイルを変えたかと無関係に plan を変える | 同じ workflow の判定の job `plan-admin-identity`・`plan-admin-workload` を、`admin` の ruleset が直接 required とする（`checks.json` の `terraform-plan-admin` の `contexts`） |
 | `terraform-plan-<env>.yaml` の `plan-<env>`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`。identity root と workload root を、この順に1つの job で plan する） | `plan-gate.yaml` が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
-| `deploy-gate-<env>.yaml` の `run-plan-<env>-identity`・`run-plan-<env>-workload` | env `<env>` のデプロイブランチ宛の Pull Request（admin と同じ理由） | 同じ workflow の判定の job `plan-<env>-identity`・`plan-<env>-workload` を、`deploy-<env>` の ruleset が直接 required とする（`checks.json` の `terraform-plan-<env>` の `contexts`） |
+| `deploy-gate-<env>.yaml` の `run-plan-<env>-identity`・`run-plan-<env>-workload` | env `<env>` のデプロイブランチ宛の Pull Request（admin と同じ理由） | 同じ workflow の判定の job `plan-<env>-identity`・`plan-<env>-workload` を、その env のデプロイブランチの ruleset が直接 required とする（`checks.json` の `terraform-plan-<env>` の `contexts`） |
 
 線の検証は plan を待たない（「線の検証」）。
 
@@ -383,7 +383,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
 - **変更は昇格で当てる。** 変更はまずリリース線へ merge し、そのリリース線から `admin` への Pull Request を
   merge すると apply が走る。`admin` 宛の Pull Request では `deploy-gate-admin.yaml` の出所の検査と plan が走る。`admin` は Pull Request の
   merge でだけ進む（ruleset）
-- **`admin` へ入れてよい commit は、ブランチ名ではなく到達性で決まる。** `deploy-admin` の ruleset が required とする
+- **`admin` へ入れてよい commit は、ブランチ名ではなく到達性で決まる。** `admin` の ruleset が required とする
   `deploy-source-check-admin`（`deploy-gate-admin.yaml`）が、次をすべて満たす Pull Request だけを通す（ADR-0603 決定31）。head のブランチ名は見ない —— 保護パターンに
   当たるブランチは書き込み権限で作れるが、デフォルトブランチを変えられるのは管理者だけである
   - デフォルトブランチが `admin` の `from` の線（`release/`）のどれかであり、デプロイブランチ自身でない
@@ -403,7 +403,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   attempt で identity と workload の apply が成功しているときだけ通す。required の context は増やさない。merge は、
   merge の直前に `make promotion-order-check PR=<番号> HEAD=<SHA>` を打ち、最後の行が `promotion-order: verdict accept`
   のときだけ行う
-- **昇格は、線の検証が成功した commit だけを運ぶ。** `deploy-admin` の ruleset は `deploy-source-check-admin`・plan・
+- **昇格は、線の検証が成功した commit だけを運ぶ。** `admin` の ruleset は `deploy-source-check-admin`・plan・
   `line-gate` を required とし、
   `ci-gate` を required としない。昇格の Pull Request はコードの検査を走らせ直さず、
   head の commit の `line-gate`（「線の検証」）を待つ（ADR-0601 決定10）

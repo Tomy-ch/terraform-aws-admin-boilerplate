@@ -434,8 +434,8 @@ func Test_triggerPatterns(t *testing.T) {
 		got, err := triggerPatterns(setDecl, setGate)
 		require.NoError(t, err)
 		var want []string
-		for _, inc := range linesIncludes(setDecl) {
-			want = append(want, strings.TrimSuffix(strings.TrimPrefix(inc, "refs/heads/"), "/*"))
+		for _, prefix := range setDecl.Lines.Prefixes() {
+			want = append(want, strings.TrimSuffix(strings.TrimPrefix(lineInclude(prefix), "refs/heads/"), "/*"))
 		}
 		assert.Equal(t, want, got)
 	})

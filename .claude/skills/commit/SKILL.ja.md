@@ -39,12 +39,12 @@ git rev-parse --verify REBASE_HEAD 2>/dev/null       # detect ongoing rebase
 ```
 
 **保護対象のパターンを写さない**（ADR-0603 決定1-3、`AGENTS.md` *Git 規約*）。単一の宣言は
-`.github/settings/branches.json` で、共通の ruleset（`.github/settings/rulesets/common.json`）の include は
-そこから生成され、保護対象の全集合と一致することを `make repo-settings-check` が見る。glob を組み直さずに済む生成側を読む:
+`.github/settings/branches.json` で、`.github/settings/rulesets/` の各 ruleset の include は
+そこから生成され、合わせると保護対象の全集合と一致することを `make repo-settings-check` が見る。glob を組み直さずに済む生成側を読む:
 
 ```sh
 git rev-parse --abbrev-ref HEAD
-jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/common.json
+jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/*.json
 ```
 
 現在のブランチが、その一覧のいずれか（`refs/heads/` を外し、`**/*` を glob として読む）に
@@ -247,7 +247,7 @@ message の検査が落としたら、commit は作られない。message を直
 
 ## 制約（要約）
 
-- ❌ 保護ブランチ（`.github/settings/rulesets/common.json` の include が持つ一覧）への直接の commit
+- ❌ 保護ブランチ（`.github/settings/rulesets/` の各 ruleset の include が持つ一覧）への直接の commit
 - ❌ `git push` / `git push --force` / `git reset --hard` / `git checkout --` / `git clean -f` の自動実行
 - ❌ `--no-gpg-sign` / `--amend`
 - ❌ `git add -A` / `git add .` / `git commit -a`（ファイルは常に明示して名指す）
