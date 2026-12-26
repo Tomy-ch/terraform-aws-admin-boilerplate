@@ -19,7 +19,7 @@ recording them. `local.md` is `.claude/skills/cluster-bootstrap/references/local
   in the ledger, and move the rest. Ask the same thing again only when something has changed. Silence is not approval.
   - **Make each question readable on its own.** The owner may see only the dialog. Put the PR or issue number, what is to
     be decided, and why it goes to the owner into the question text.
-  - Put the recommendation first and mark it `(Recommended)`. Write the cost (files touched, what breaks for whom) on every
+  - Show every option the worker sent; plainer words are fine, dropping one is not. Put the recommendation first and mark it `(Recommended)`. Write the cost (files touched, what breaks for whom) on every
     option.
   - When raising a plan, attach the commits it plans to make.
 - Relay the answer to the worker under the heading `所有者の回答（日付）`, in the owner's words unchanged, with the PR or issue

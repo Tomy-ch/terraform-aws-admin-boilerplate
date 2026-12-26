@@ -164,7 +164,10 @@ Add the lines that `local.md` *Lines added to the merge report* gives, in the ca
 
 ## 4. Raising a decision to the lead
 
-- **Do not ask the owner directly.** Do not send AskUserQuestion to the owner. The only thing that may go to the owner
+- **Do not ask the owner directly.** Do not open AskUserQuestion in this window, even when a skill's procedure
+  asks for it. When `/cluster-bootstrap` §2 has an answer for that question, go on with it. Otherwise send the lead the question,
+  every option with its description, the recommendation and its reason, and the work that stops until the answer. This moves the
+  question; it does not skip it. The only thing that may go to the owner
   directly is the window's permission confirmation (permission approval). If a permission confirmation stalls because
   the owner is away, proceed up to that point and tell the lead. Do not look for a workaround.
 - The form is one the lead can turn into a single question as is: what you want decided (one line), 2 to 4 options (one
