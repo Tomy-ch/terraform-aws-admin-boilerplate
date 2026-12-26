@@ -34,13 +34,13 @@ You can specify it explicitly with `GRAPHIFY_BRANCH=<publish-branch>`.
   | `古い` | The graph is behind `HEAD` | Read the code affected by the difference |
   | `先行` | The graph includes changes absent from `HEAD` | Bring in the base or build the graph locally |
   | `分岐` | Each side has changes absent from the other | Build the graph locally |
-  | `不明` | The commit cannot be compared with local history, for example when it is missing or the history is shallow | Run `git fetch`, then fetch the graph again. If it still says `不明`, say so in the answer |
+  | `不明` | The commit cannot be compared with local history, for example when it is missing or the history is shallow | Run `git fetch` (`git fetch --unshallow` in a shallow clone) and fetch the graph again. If it still says `不明`, say so in the answer |
 
   Uncommitted changes are never included in the shared graph or counted in freshness.
 - When an artifact is missing or expired, the fetch tries an older run and prints a `飛ばした実行` line for each skipped run.
   If that line appears, say in the answer that the graph is from an older publication.
 - If the fetch stops, relay its output as is and stop. Do not pick another branch or work around the check.
-  It stops when the source cannot be resolved (detached HEAD, two or more PRs, a cycle, or no published branch reached), when no shared graph remains,
+  The main cases are when the source cannot be resolved (detached HEAD, two or more PRs, a cycle, or no published branch reached), when no shared graph remains,
   when it reads 100 runs of one trigger without finding a graph (`読み切れず`), when the provenance is invalid or does not match the selected run or graph
   (`食い違います`, `形ではありません`), or when `gh` has no authentication.
 - The fetch destination is `tmp/graphify/shared/<artifact-id>/`. Ask with the `GRAPH=` the output shows.
