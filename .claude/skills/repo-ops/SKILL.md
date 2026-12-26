@@ -248,21 +248,22 @@ If it is a false positive, put it in the detecting tool's suppression — `.gitl
 
 ## 9. You cannot read the hook summary
 
-The summary of `lefthook run pre-commit --force` lists each command with `✔️` or `🥊`.
-**`🥊` is a failure** — the same emoji also appears in the banner, so do not confuse the two.
+The hooks run a check of the message at `git commit`, and the scan for secrets and the checks of the workflows' shape at `git push`
+(`.lefthook.yaml`). The summary of the push lists each command with `✔️` or `🥊`.
+**`🥊` is a failure** — the same emoji also appears in the banner, so do not confuse the two. One failure stops the push, and nothing reaches `origin`.
+
+Run the failed command alone to read its output:
 
 ```sh
-lefthook run pre-commit --force; echo "EXIT=$?"
+make secret-scan; echo "EXIT=$?"
 ```
 
 **Piping loses the exit code.** With `| tail`, you get `tail`'s result, so
 judge by the summary symbols, or by the exit code without a pipe.
 
-`--force` is needed because, when everything is committed and the working tree is clean, a bare `lefthook run pre-commit`
-skips every command with "no target files".
+When `push-refs` fails, the push contains a commit that the scan does not see: the scan ends at HEAD. Check out the branch you are pushing, then push again.
 
-Hooks are designed on the premise that they get bypassed with `--no-verify` (ADR-0501 decision 26). **CI is the authority.**
-Do not create a check that holds only in a hook.
+**CI is the authority** (ADR-0501 decision 26). Do not create a check that holds only in a hook.
 
 ## 10. `adr-lint` fails
 
@@ -280,7 +281,7 @@ forms). Use `ADR-(\d{4})(?!\d)`.
 | Cause | How to tell |
 | --- | --- |
 | Execution environment (`RUNNER_MODE`) | Local defaults to container, CI uses host. `mise.toml` decides tool versions in both, so **a version drift is the §7 symptom** |
-| Hook glob | A change that does not match `glob` in `.lefthook.yaml` does not fire locally. CI does match it |
+| What the hooks run | The hooks run only the checks named in `.lefthook.yaml`. A push that passes them says nothing about the other checks |
 | Base resolution | `make base-branch` reads the actual state of `origin`. If your local `origin/*` is stale, run `git fetch` |
 | Findings outside what you touched | cooldown / pin / egress fail even on inherited state (§5, §6). **Do not hold a PR hostage to findings the change did not bring in** (ADR-0603 decision 11), so if the failing check is not required, it is not blocking the merge |
 

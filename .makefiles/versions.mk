@@ -2,11 +2,11 @@
 ## （ADR-0501 決定19）を見よ。
 
 .PHONY: versions-apply ## mise.toml の版を Dockerfile / go.mod の写しへ反映
-.PHONY: versions-check ## 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI/hook用）
+.PHONY: versions-check ## 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI用）
 .PHONY: mise-lock ## mise.toml の版から mise.lock を書き直す（上流の API を引くので手元で走らせる。AWS CLI の署名を照らせた lock だけを置く）
 .PHONY: aws-cli-signature-check ## mise.lock の AWS CLI の Linux の照合値を配布元の署名で照らす（BASE を渡すと、照合の入力が BASE と同じ変更では照らさない）
 .PHONY: pin-mise-resolve ## mise.toml の min_version の mise 本体の版と配布物の sha256 を Dockerfile と setup-mise へ書く
-.PHONY: pin-mise-check ## Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用）
+.PHONY: pin-mise-check ## Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI用）
 
 ## ホストで起動する。写しを直す・照らす target は、その写しを入力にするイメージの build が落ちていても呼べる。
 # host(toolchain/versions): toolchain-input — イメージの build の入力（写し）を直す。そのイメージを組めることを前提にしない

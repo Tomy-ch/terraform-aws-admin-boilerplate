@@ -108,13 +108,10 @@ nothing and exits 0. On failure it prints one line with the log location and the
 
 ### Relation to local hooks
 
-`.lefthook.yaml` only calls `make <target>` and defines no checks. Authority lies with CI; the hooks
-exist for fast feedback ([0501](../docs/adr/0501-development-tooling-composition.md) decision 26).
+`.lefthook.yaml` only calls `make <target>` and defines no checks. Authority lies with CI; the checks placed in
+hooks are limited to what is too late to find after a push ([0501](../docs/adr/0501-development-tooling-composition.md) decision 26):
+the message at commit, and the leak of secrets and the shape of workflows at push. `make push-hook-lint` checks that no push skips them.
 **Do not create a check that holds only in a hook** ([0702](../docs/adr/0702-repository-operations-substrate.md) decision 19).
-
-Heavy pre-commit checks are called through `gate-<name>` in `hygiene/load-band.mk`. Only when the host is saturated and the PR's
-CI will run that check for the change being committed, it skips running locally and prints that it delegated. The details of the judgment are in `scripts/README.md`'s
-load-band row. CI does not call `gate-*`; it calls the original entry points.
 
 ## Per-area sections
 
@@ -154,11 +151,11 @@ Dockerfile and compose checks, and image digest pinning.
 | `mise-npm-disabled-check` | mise が mise.toml の npm: の道具を入れる対象にしていないか検証 |
 | `node-tools-image-check` | node_tools のイメージを組み、pnpm の照合と lockfile の frozen install を実際に通す |
 | `node-tools-lock` | docker/tools/node の lockfile を package.json から作り直す |
-| `node-tools-lock-check` | docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI/hook用） |
+| `node-tools-lock-check` | docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI用） |
 | `pin-images-apply` | lockfile を元に FROM / compose image を digest へ正規化 |
-| `pin-images-check` | FROM / compose image が lockfile 通り固定済みか検証（書き換えなし・CI/hook用） |
+| `pin-images-check` | FROM / compose image が lockfile 通り固定済みか検証（書き換えなし・CI用） |
 | `pin-images-resolve` | FROM / compose image の tag を digest へ解決し lockfile を更新 |
-| `pin-pnpm-check` | Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用） |
+| `pin-pnpm-check` | Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI用） |
 | `pin-pnpm-resolve` | mise.toml の pnpm の版と配布物の sha256 を Dockerfile へ書く |
 
 <!-- END_MAKE_TARGETS docker/ -->
@@ -184,6 +181,7 @@ Checks for workflows and actions, commit messages, the egress SSOT, pinning of a
 | `check-triggers-check` | 各検査の workflow の起動条件・題・concurrency が、宣言から生成したものと一致することを検査 |
 | `commitlint` | 直近の commit message を検査 |
 | `commitlint-msg` | 標準入力の commit message を検査（lefthook の commit-msg が呼ぶ） |
+| `commitlint-push` | push する範囲の commit message を検査（lefthook の pre-push が呼ぶ。commit が0件の範囲は通す） |
 | `commitlint-range` | Pull Request がベースの上へ積んだ範囲を検査 |
 | `contents-write-lint` | リポジトリへ書き込める token（contents: write）を持つ job の形を検査 |
 | `egress-apply` | .github/egress.toml を各 job の先頭の bullfrog の step の三つ組へ反映 |
@@ -196,10 +194,11 @@ Checks for workflows and actions, commit messages, the egress SSOT, pinning of a
 | `pin-actions-check` | uses: が lockfile 通り固定済みか検証（書き換えなし・CI/hook用） |
 | `pin-actions-resolve` | uses: の tag を SHA へ解決し lockfile を更新 |
 | `pin-runners-apply` | .github/runners-pin.toml を各 workflow の runs-on へ反映 |
-| `pin-runners-check` | runs-on が宣言通り固定済みか検証（書き換えなし・CI/hook用） |
+| `pin-runners-check` | runs-on が宣言通り固定済みか検証（書き換えなし・CI用） |
 | `policy-rego-check` | CI の Rego のテストの job が terraform を走らせない形か（届くコードと workflow）を検査 |
 | `pr-comment-fence-lint` | PR コメント本文が Markdown を壊さないことを検査 |
 | `pr-comment-secret-lint` | PR へコメントする job に GITHUB_TOKEN 以外の secret を渡していないか検査 |
+| `push-hook-lint` | 手元の pre-push が、push の後では遅い検査を push の差分によらず毎回起動する形であることを検査（ADR-0501 決定26） |
 | `release-checks-lint` | usecase ごとの必須の検査の宣言（release-checks.json）を、usecase・検査・Policy の package・env の呼び出しと突き合わせる |
 | `required-check-lint` | 保護設定が required とした context の報告 job と起動条件を検査 |
 | `runner-token-lint` | GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12） |
@@ -269,7 +268,7 @@ The protection-settings judgment and writes to GitHub are owned by `scripts/repo
 | `promotion-reporter-check` | 昇格の merge の後に、required の名前の check の報告元の workflow を、merge の前の宛先の先頭の木の期待で照らす（PR=・HEAD=。先に git fetch） |
 | `promotion-source-check` | 昇格の merge の前に、出所の検査と線の検証の run の成功を今の応答で照らし、head を固定した merge のコマンドを出す（PR=・HEAD=。先に git fetch） |
 | `repo-settings-apply` | branches.json と checks.json から ruleset の宣言（rulesets/）の生成する区間と workflow の起動条件（apply の workflow と印 branch-set の行）を生成 |
-| `repo-settings-check` | 保護設定の宣言が整合しているか検証（書き換えなし・CI/hook用） |
+| `repo-settings-check` | 保護設定の宣言が整合しているか検証（書き換えなし・CI用） |
 | `repo-settings-drift` | 保護設定の宣言と GitHub の実態を突き合わせる（読み取りのみ） |
 | `setup-branch-protection-apply` | ruleset の宣言（rulesets/）を対象リポジトリの ruleset へ適用（宣言に無い ruleset は消さない） |
 | `setup-deploy-branch-create` | DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回） |
@@ -371,7 +370,7 @@ token needs Actions read permission.
 | `graphify-source-branch` | make graphify-fetch が取得元にする公開ブランチの名前だけを出す（GRAPHIFY_BRANCH で明示） |
 | `graphify-update` | 手元の木から Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
 | `py-lock` | python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる） |
-| `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用） |
+| `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI用） |
 | `python-tools-image-check` | python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す |
 
 <!-- END_MAKE_TARGETS python/ -->
@@ -389,6 +388,7 @@ Secret scanning, vulnerability and configuration scanning, and the supply-chain 
 | `go-cooldown-gate` | go.mod の差分で追加/更新した direct モジュールが cooldown を満たすか検査(違反でfail) |
 | `govulncheck` | 運用機構（scripts/）の Go の依存のうち、呼び出し経路が届く既知脆弱性を検査（報告のみ） |
 | `kics` | Terraform の誤設定を KICS で検査（所見があれば落ちる） |
+| `push-refs` | push する commit が、secret-scan の範囲（HEAD まで）か公開済みかを検査（標準入力は git が pre-push へ渡す ref の一覧） |
 | `secret-scan` | push 予定の commit 範囲に秘密が無いことを検査 |
 | `secret-scan-history` | 全履歴を走査（検出ルールの更新で過去が対象になるため定期実行する） |
 | `secret-scan-line` | HEAD から届く履歴を走査（線への push。ADR-0302 決定6） |
@@ -741,7 +741,7 @@ The `Makefile` at the repository root (the `include` sequence and `help`, which 
 
 Rewrite `mise.lock` with `make mise-lock`. A plain local `mise install` (including mise's automatic install) rebuilds the whole lock,
 and may rewrite `mise.lock` to include even the `disable_tools` tools. `make versions-check`
-(pre-commit and CI) fails a rewritten `mise.lock` before commit, so restore it with `git restore mise.lock`.
+(CI) fails a rewritten `mise.lock`, so restore it with `git restore mise.lock`.
 
 If `make mise-lock` cannot confirm that the host's `mise` is the `min_version` version in `mise.toml`, it does not write `mise.lock` and
 fails. To build with the declared version without replacing your local mise, run the following command. It fetches the declared version's artifact, under the gitignored `tmp/`,
@@ -766,10 +766,10 @@ PATH="$d:$PATH" make mise-lock' _ <版> <OS>-<arch>
 | --- | --- |
 | `aws-cli-signature-check` | mise.lock の AWS CLI の Linux の照合値を配布元の署名で照らす（BASE を渡すと、照合の入力が BASE と同じ変更では照らさない） |
 | `mise-lock` | mise.toml の版から mise.lock を書き直す（上流の API を引くので手元で走らせる。AWS CLI の署名を照らせた lock だけを置く） |
-| `pin-mise-check` | Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用） |
+| `pin-mise-check` | Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI用） |
 | `pin-mise-resolve` | mise.toml の min_version の mise 本体の版と配布物の sha256 を Dockerfile と setup-mise へ書く |
 | `setup-host-tools-install` | ホストで実行する道具を mise.toml の版で導入 |
 | `versions-apply` | mise.toml の版を Dockerfile / go.mod の写しへ反映 |
-| `versions-check` | 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI/hook用） |
+| `versions-check` | 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI用） |
 
 <!-- END_MAKE_TARGETS . -->

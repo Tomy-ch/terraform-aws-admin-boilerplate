@@ -9,7 +9,7 @@
 //	         uses: docker:// を走査し、
 //	         image:tag を registry の現在 digest へ解決して lockfile (docker/images-pin.toml) へ書き出す。
 //	apply:   lockfile を SSOT に各参照を `image:tag@sha256:...` へ固定する（FROM は AS stage を保持）。
-//	check:   apply と同じ判定を書き換えなしで行い、未固定/未登録/drift があれば非ゼロ終了する（CI / hook 用）。
+//	check:   apply と同じ判定を書き換えなしで行い、未固定/未登録/drift があれば非ゼロ終了する（CI 用）。
 //
 // tag は版の SSOT として FROM 行に残し、digest を lock 側で管理する（tag 再割り当て攻撃の遮断）。
 //
@@ -33,7 +33,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -46,8 +45,6 @@ import (
 	"scripts/lib/toolrun"
 	"scripts/lib/xerrors"
 	"scripts/lib/yamlblock"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -57,13 +54,10 @@ const (
 	lockFile          = "docker/images-pin.toml"
 	dockerfilePattern = "docker/*/Dockerfile"
 	composePattern    = "docker-compose*.yaml"
-	// hookFile と hookCommand は、走査範囲を写す pre-commit の項目の在処。
-	hookFile        = ".lefthook.yaml"
-	hookCommand     = "pin-images-check"
-	filePerm        = 0o644
-	inspectTimeout  = 60 * time.Second
-	hoursPerDay     = 24
-	createdTimeCols = 3 // "2006-01-02 15:04:05.000 +0000 UTC" を最初の 3 フィールドで再構成
+	filePerm          = 0o644
+	inspectTimeout    = 60 * time.Second
+	hoursPerDay       = 24
+	createdTimeCols   = 3 // "2006-01-02 15:04:05.000 +0000 UTC" を最初の 3 フィールドで再構成
 )
 
 var (
@@ -129,9 +123,6 @@ var (
 	errNoStepBack        = xerrors.New("退行先の無い出来立て image は採用できません")
 	errLooseRef          = xerrors.New("固定対象として解釈できない image 参照があります")
 	errMissingRewrite    = xerrors.New("書き換え対象に内容の対応が無いパスがあります")
-	errHookConfig        = xerrors.New(hookFile + " を解釈できません")
-	errHookMissing       = xerrors.New(hookFile + " の pre-commit に " + hookCommand + " がありません")
-	errHookUncovered     = xerrors.New(hookCommand + " の glob が走査対象のパターンを覆っていません")
 	errInspect           = xerrors.New("docker buildx imagetools inspect が落ちました")
 )
 
@@ -168,10 +159,10 @@ func main() {
 }
 
 // exitCode は lib/toolrun の取り決めで、固定の不備（未固定・lockfile の欠け・解釈できない参照・退行先の無い
-// 出来立ての image・hook の不備・検査の paths の覆いの欠け）を 1、検査を成り立たせられなかったこと（道具を起動できない、inspect が落ちた、
+// 出来立ての image・検査の paths の覆いの欠け）を 1、検査を成り立たせられなかったこと（道具を起動できない、inspect が落ちた、
 // 出力を解釈できない、使い方の誤りなど）を 2 で返します。
 func exitCode(err error) int {
-	return toolrun.ExitCode(err, errPinDrift, errLockMissingImage, errLooseRef, errNoStepBack, errHookMissing, errHookUncovered, checksdecl.ErrCoverage)
+	return toolrun.ExitCode(err, errPinDrift, errLockMissingImage, errLooseRef, errNoStepBack, checksdecl.ErrCoverage)
 }
 
 type toolFunc = toolrun.Func
@@ -239,9 +230,6 @@ func run(args []string, wd func() (string, error), tool toolFunc) error {
 	case "apply":
 		return applyOrCheck(root, targets, false)
 	case "check":
-		if err := validateHookCoverage(root); err != nil {
-			return err
-		}
 		if err := applyOrCheck(root, targets, true); err != nil {
 			return err
 		}
@@ -289,9 +277,9 @@ func targetFiles(root string) ([]target, error) {
 }
 
 // scannedPatterns は check の判定が読むファイルの集合を、root からの相対の glob で返す。走査対象
-// （targetFiles）と lockfile と hookFile である。
+// （targetFiles）と lockfile である。
 func scannedPatterns() []string {
-	return append([]string{dockerfilePattern, composePattern, lockFile, hookFile}, ghfiles.Patterns()...)
+	return append([]string{dockerfilePattern, composePattern, lockFile}, ghfiles.Patterns()...)
 }
 
 // pathsInputs は、check の判定が読む入力（scannedPatterns が当たりうるファイルと、道具の build の入力）を返します。
@@ -311,139 +299,6 @@ func checkPaths(root string) error {
 	}
 	log.Printf("✅ 検査 %s の paths が、check の読む入力を覆います", checkName)
 	return nil
-}
-
-// validateHookCoverage は、pre-commit の pin-images-check の glob が scannedPatterns を覆うかを
-// 検める。覆うとは、各パターンが glob の候補（波括弧の展開後）のどれかと文字列として一致すること
-// である。一致を要求するのは、glob 同士の包含を判定すると glob の方言（lefthook の `**` が0階層に
-// 一致するか）に依存するためである。覆わない候補が在ると、その範囲だけを変えた commit で hook が
-// 起動しない。
-func validateHookCoverage(root string) error {
-	globs, err := hookGlobs(root)
-	if err != nil {
-		return err
-	}
-	var uncovered []string
-	for _, p := range scannedPatterns() {
-		if !slices.Contains(globs, p) {
-			uncovered = append(uncovered, p)
-		}
-	}
-	if len(uncovered) > 0 {
-		return xerrors.Wrap(errHookUncovered, strings.Join(uncovered, ", "))
-	}
-	return nil
-}
-
-// hookGlobs は hookFile の pre-commit.commands の hookCommand が持つ glob を、波括弧を展開して
-// 返す。glob は文字列と文字列の列のどちらでも書ける。glob が無ければ空を返す。
-func hookGlobs(root string) ([]string, error) {
-	data, err := readHookFile(root)
-	if err != nil {
-		return nil, xerrors.Join(errHookConfig, err)
-	}
-	var cfg struct {
-		PreCommit struct {
-			Commands map[string]struct {
-				Glob yaml.Node `yaml:"glob"`
-			} `yaml:"commands"`
-		} `yaml:"pre-commit"`
-	}
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, xerrors.Join(errHookConfig, err)
-	}
-	cmd, ok := cfg.PreCommit.Commands[hookCommand]
-	if !ok {
-		return nil, errHookMissing
-	}
-
-	var raw []string
-	switch cmd.Glob.Kind {
-	case 0:
-	case yaml.ScalarNode:
-		raw = []string{cmd.Glob.Value}
-	case yaml.SequenceNode:
-		for _, n := range cmd.Glob.Content {
-			if n.Kind != yaml.ScalarNode {
-				return nil, xerrors.Wrapf(errHookConfig, "%s の glob の %d 行目が文字列ではありません", hookCommand, n.Line)
-			}
-			raw = append(raw, n.Value)
-		}
-	default:
-		return nil, xerrors.Wrapf(errHookConfig, "%s の glob が文字列でも列でもありません", hookCommand)
-	}
-
-	var globs []string
-	for _, g := range raw {
-		expanded, err := expandBraces(g)
-		if err != nil {
-			return nil, err
-		}
-		globs = append(globs, expanded...)
-	}
-	return globs, nil
-}
-
-// readHookFile は root の下の hookFile を、root の外へ出ずに読む。
-func readHookFile(root string) ([]byte, error) {
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, xerrors.Wrap(err, "open root")
-	}
-	defer func() { _ = r.Close() }()
-	return r.ReadFile(hookFile)
-}
-
-// braceMismatch は、波括弧の対応が取れない glob を errHookConfig に添えるときの前置きである。
-const braceMismatch = "波括弧の対応が取れません: "
-
-// expandBraces は glob の `{a,b}` を候補ごとに展開する。入れ子と複数の組を扱う。対応の取れない
-// 波括弧はエラーにする —— 展開できない glob を文字列のまま比べると、覆っているかを判定できない。
-func expandBraces(glob string) ([]string, error) {
-	open := strings.IndexByte(glob, '{')
-	if open < 0 {
-		if strings.IndexByte(glob, '}') >= 0 {
-			return nil, xerrors.Wrap(errHookConfig, braceMismatch+glob)
-		}
-		return []string{glob}, nil
-	}
-	if strings.IndexByte(glob[:open], '}') >= 0 {
-		return nil, xerrors.Wrap(errHookConfig, braceMismatch+glob)
-	}
-
-	var alts []string
-	depth, start := 0, open+1
-	for i := open; i < len(glob); i++ {
-		switch glob[i] {
-		case '{':
-			depth++
-		case ',':
-			if depth == 1 {
-				alts = append(alts, glob[start:i])
-				start = i + 1
-			}
-		case '}':
-			depth--
-			if depth > 0 {
-				continue
-			}
-			return expandAlts(glob[:open], append(alts, glob[start:i]), glob[i+1:])
-		}
-	}
-	return nil, xerrors.Wrap(errHookConfig, braceMismatch+glob)
-}
-
-// expandAlts は prefix + 候補 + suffix を候補ごとに expandBraces で展開し、候補の順に繋いで返す。
-func expandAlts(prefix string, alts []string, suffix string) ([]string, error) {
-	var out []string
-	for _, a := range alts {
-		expanded, err := expandBraces(prefix + a + suffix)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, expanded...)
-	}
-	return out, nil
 }
 
 // detectLooseRefs は固定対象として解釈できない参照の行番号を返す。

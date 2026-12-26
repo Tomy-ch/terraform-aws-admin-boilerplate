@@ -71,7 +71,6 @@
             ".github/actions/**",
             "docker/**",
             "docker-compose*.yaml",
-            ".lefthook.yaml",
             ".github/settings/checks.json",
             "Makefile",
             ".makefiles/**",

@@ -86,14 +86,14 @@ GitHub の公式文書（`actions/runner-images`）は「不要な移行を避�
 ## 検証方法
 
 `make pin-runners-check`（`scripts/toolchain/pin-runners`）が、宣言と各 workflow の `runs-on:` を突き合わせる。
-pre-commit フックと CI の `pin-runners-check` job が実行する。判定は `apply` と同じ経路を書き換え
+CI が必須検査として実行する。判定は `apply` と同じ経路を書き換え
 なしで走らせたものであり、別実装を持たない（[ADR-0702](0702-repository-operations-substrate.md)（リポジトリ運用機構を独立した区分とし、Goで実装する）決定10-12）。
 
 ## 影響
 
-- `.github/workflows/**` の `runs-on:` は生成された写しになる。手で編集するとフックが落ちる。
+- `.github/workflows/**` の `runs-on:` は生成された写しになる。手で編集すると検査が落ちる。
 - 版を上げる変更は、宣言1行と、そこから生成された写しの差分として現れる。
-- 新しい workflow を足すときは `make pin-runners-apply` を実行する。実行しなければフックが落ちる。
+- 新しい workflow を足すときは `make pin-runners-apply` を実行する。実行しなければ検査が落ちる。
 
 ## 見直し条件
 

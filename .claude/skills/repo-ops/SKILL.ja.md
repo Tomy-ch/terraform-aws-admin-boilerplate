@@ -244,21 +244,22 @@ go の照合値 (docker/tools/Dockerfile): 一致が 0 件、期待は 1 件
 
 ## 9. hook の summary が読めない
 
-`lefthook run pre-commit --force` の summary は、各コマンドを `✔️` か `🥊` で並べる。
-**`🥊` は失敗である** —— バナーにも同じ絵文字が出るので、そちらと取り違えない。
+hook が走らせるのは、`git commit` のときの message の検査と、`git push` のときの秘密の走査・同じ message の検査・workflow の形の検査である
+（`.lefthook.yaml`）。push の summary は、各コマンドを `✔️` か `🥊` で並べる。
+**`🥊` は失敗である** —— バナーにも同じ絵文字が出るので、そちらと取り違えない。1つでも落ちれば push は止まり、`origin` には何も届かない。
+
+落ちたコマンドの出力は、それだけを走らせて読む。
 
 ```sh
-lefthook run pre-commit --force; echo "EXIT=$?"
+make secret-scan; echo "EXIT=$?"
 ```
 
 **パイプで受けると終了コードが消える。** `| tail` を付けると `tail` の成否が返るので、
 判定は summary の記号か、パイプ無しの終了コードで読む。
 
-`--force` が要るのは、commit 済みで作業ツリーが綺麗なときに素の `lefthook run pre-commit` が
-「対象ファイルが無い」で全コマンドを skip するため。
+`push-refs` が落ちたら、走査が見ない commit を push しようとしている。走査の終点は HEAD だからである。push するブランチを checkout してから、push し直す。
 
-hook は `--no-verify` で迂回される前提で設計されている（ADR-0501 決定26）。**権威は CI である。**
-hook でのみ成立する検査を作らない。
+**権威は CI である**（ADR-0501 決定26）。hook でのみ成立する検査を作らない。
 
 ## 10. `adr-lint` が落ちる
 
@@ -276,7 +277,7 @@ ADR-0001 が自らの検証方法として挙げた項目を、そのまま実�
 | 原因 | 見分け方 |
 | --- | --- |
 | 実行環境（`RUNNER_MODE`） | ローカルは container 既定、CI は host。道具の版はどちらも `mise.toml` が決めるので、**版のずれは §7 の症状** |
-| hook の glob | `.lefthook.yaml` の `glob` に当たらない変更は、ローカルでは発火しない。CI は当たる |
+| hook が走らせるもの | hook が走らせるのは `.lefthook.yaml` に書いた検査だけである。push が通っても、ほかの検査については何も言えない |
 | base の解決 | `make base-branch` は `origin` の実状態を読む。ローカルの `origin/*` が古ければ `git fetch` する |
 | 触っていない範囲の指摘 | cooldown / pin / egress は継承した状態でも落ちる（§5・§6）。**変更が持ち込んでいない指摘で PR を人質にしない**（ADR-0603 決定11）ので、required に入っていない検査で落ちているなら、それは merge を塞いでいない |
 

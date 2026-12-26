@@ -134,8 +134,8 @@ sibling test と README が衝突したら README が勝つ。
    対象**（失敗経路が `tb.Fatalf` を呼ぶヘルパなど）で、それでも規約名の `TestXxx` を宣言し、
    `t.Skip("<なぜ検証できないか>")` を書く。**「他のテストがカバーしている」は免除ではない** ——
    そのテストが縮んだ後も緑のままになる。
-   **枠が在るかどうかは `make test-mapping` が検査する**（`.lefthook.yaml` の pre-commit と
-   `.github/workflows/go-test.yaml`）。判定の詳細はそのツールの doc コメントが持つので写さない。
+   **枠が在るかどうかは `make test-mapping` が検査する**（CI の
+   `.github/workflows/go-test.yaml` が走らせる）。判定の詳細はそのツールの doc コメントが持つので写さない。
    **道具は規則1 と同じ範囲を受ける。** 公開された対象は `TestFoo` と `Test_Foo`（メソッドは
    `TestT_Bar` と `Test_T_Bar`）の**どちらか一方**が在れば通し、両方在るのは違反である。
    非公開の関数は `Test_foo` だけを受ける。**型は対象外**で、道具が見るのは関数とメソッドだけである。

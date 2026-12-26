@@ -497,7 +497,7 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-Format Go changes with `make ai-go-fmt`. `lefthook run pre-commit --force` owns the full set of pre-commit checks. Following CODEX.md, run the checks that correspond to the change locally, and confirm the rest from the CI results. Confirm the hook and CI checks in `.lefthook.yaml` and the workflows, and read pass or fail from unfiltered output and the exit code (`$repo-ops` §9).
+`make ai-go-fmt` formats the Go under `scripts/`. This step runs no checks. CI runs them. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 If anything was not run locally, **say so in the PR**. Silence reads as "verified".
 

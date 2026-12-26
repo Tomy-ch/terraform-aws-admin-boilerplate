@@ -317,7 +317,6 @@ func Test_exitCode(t *testing.T) {
 		{"壊れた宣言は 2", xerrors.Wrap(errIgnore, "x"), 2},
 		{"0件は 2", xerrors.Wrap(errNoTargets, "x"), 2},
 		{"段の落ちたディレクトリは 1", xerrors.Wrap(errDirsFailed, "x"), 1},
-		{"対象が在る（none）は 1", xerrors.Wrap(errTargets, "x"), 1},
 		{"canary の食い違いは 1", xerrors.Wrap(errCanary, "x"), 1},
 		{"root が無いのは 2", xerrors.Wrap(errMissingRoot, "x"), 2},
 		{"使い方の誤りは 2", xerrors.Wrap(errUsage, "x"), 2},

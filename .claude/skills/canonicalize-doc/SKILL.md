@@ -81,7 +81,7 @@ is any (for a skill or role, the frontmatter is copied to the canonical in the n
 **First make a commit of only the move and the note** (`git add X.ja.md`, then commit) — if `X.md` is re-created in the same commit,
 git records a change to `X.md` and a new `X.ja.md`, and the history cannot be followed as a rename. Skills (`SKILL.md`) and role definitions are
 the exception: put the move and the English canonical in the same commit — agents do not load a skill or role that lacks its canonical (for Codex skills and
-roles in both environments, `make skill-lint` also fails; it runs in pre-commit too), so a move-only commit cannot exist. In that case, the translation's history cannot be followed
+roles in both environments, `make skill-lint` also fails), so a move-only commit cannot exist. In that case, the translation's history cannot be followed
 as a rename.
 
 ### 3. Write

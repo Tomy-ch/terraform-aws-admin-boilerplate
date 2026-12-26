@@ -77,7 +77,7 @@ git mv path/to/X.md path/to/X.ja.md
 **移しと注記だけを先に1つの commit にする**（`git add X.ja.md` してから commit）—— 同じ commit で `X.md` を作り直すと、
 git は `X.md` の変更と `X.ja.md` の新規として記録し、rename として辿れない。ただしスキル（`SKILL.md`）と役の定義は
 例外で、移しと英語の正本を同じ commit にする —— 正本を欠いたスキル・役はエージェントに読み込まれず（Codex のスキルと
-両環境の役は `make skill-lint` も落とす。pre-commit でも走る）、移しだけの commit を置けない。その場合、訳の履歴は
+両環境の役は `make skill-lint` も落とす）、移しだけの commit を置けない。その場合、訳の履歴は
 rename として辿れない。
 
 ### 3. 書く
