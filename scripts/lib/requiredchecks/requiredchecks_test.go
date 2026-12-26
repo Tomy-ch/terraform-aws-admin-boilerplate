@@ -132,6 +132,7 @@ func TestReadDir(t *testing.T) {
 		"required を持たない ruleset が1つでもあれば0件のエラー":  {map[string]string{"release.json": required("ci-gate"), "hotfix.json": deletion}, ErrNone},
 		"required の一覧が空の ruleset が1つでもあれば0件のエラー": {map[string]string{"release.json": required("ci-gate"), "hotfix.json": required()}, ErrNone},
 		"解釈できない ruleset が1つでもあれば読めない":            {map[string]string{"release.json": required("ci-gate"), "broken.json": "nope"}, ErrRead},
+		"context を欠く項目が1つでもあれば読めない":              {map[string]string{"release.json": required("ci-gate"), "admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"integration_id": 1}]}}]}`}, ErrRead},
 		"context の空な ruleset が1つでもあれば読めない":       {map[string]string{"release.json": required("ci-gate"), "admin.json": required("")}, ErrRead},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -146,7 +147,8 @@ func TestReadDir(t *testing.T) {
 		t.Parallel()
 
 		_, err := ReadDir(build(t, map[string]string{"release.json": required("ci-gate"), "hotfix.json": deletion}))
-		require.ErrorContains(t, err, "hotfix.json")
+		require.ErrorIs(t, err, ErrNone)
+		assert.ErrorContains(t, err, "hotfix.json")
 	})
 
 	t.Run("空のディレクトリは0件のエラー", func(t *testing.T) {

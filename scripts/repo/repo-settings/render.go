@@ -26,6 +26,9 @@ var (
 	errRulesetPolicy = xerrors.New("保護設定の宣言が ADR-0603 の要求を満たしません")
 )
 
+// literalKeyChars は、宣言のキーに使える文字。ruleset の API のキーはどれもこの範囲に収まる。
+const literalKeyChars = "abcdefghijklmnopqrstuvwxyz0123456789_"
+
 // arrayElement は、[walkValue] の path で配列の要素を表す1段。
 const arrayElement = "[]"
 
@@ -41,7 +44,8 @@ type regionSpan struct {
 }
 
 // locateRegion は src の target の配列の位置を返します。
-// どの階層でもキーの重複を拒む —— encoding/json は後の値を黙って採る。
+// どの階層でもキーの重複と [literalKeyChars] の外の文字を拒む —— encoding/json は大文字小文字の違うキーも同じ欄へ
+// 読み、後の値を黙って採るので、検査した値と GitHub へ送る値が食い違う。
 func locateRegion(src []byte, target []string) (regionSpan, error) {
 	w := regionWalker{dec: json.NewDecoder(bytes.NewReader(src)), src: src, target: target}
 	if err := w.walkValue(nil); err != nil {
@@ -112,6 +116,9 @@ func (w *regionWalker) walkObject(path []string) error {
 			return err
 		}
 		key, _ := tok.(string)
+		if strings.Trim(key, literalKeyChars) != "" {
+			return xerrors.Wrapf(errRegion, "キー %q（%s）に、英小文字・数字・_ でない文字があります", key, strings.Join(path, "."))
+		}
 		if keys[key] {
 			return xerrors.Wrapf(errRegion, "キー %q が %s で重複しています", key, strings.Join(path, "."))
 		}

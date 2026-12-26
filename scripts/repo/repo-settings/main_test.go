@@ -888,7 +888,10 @@ func Test_applyOrCheck(t *testing.T) {
 		writeFile(t, root, checksdecl.File, strings.Replace(checksFixture, `"plan-x-workload"`, `"plan-x-other"`, 1))
 		err := applyOrCheck(root, true, &bytes.Buffer{})
 		require.ErrorIs(t, err, errRulesetDrift)
-		assert.ErrorContains(t, err, mainFile)
+		require.ErrorContains(t, err, mainFile)
+		got, err := os.ReadFile(filepath.Join(root, mainFile))
+		require.NoError(t, err)
+		assert.Equal(t, mainFixture, string(got))
 	})
 
 	t.Run("include がずれていれば apply が書き換える", func(t *testing.T) {

@@ -2218,6 +2218,13 @@ func Test_planJudgeFindings(t *testing.T) {
 func Test_wantSet(t *testing.T) {
 	t.Parallel()
 
+	t.Run("env を持つデプロイブランチが1つだけなら、それを名指しても全宛先の deploy-env", func(t *testing.T) {
+		t.Parallel()
+		got, msg := wantSet([]string{"r/admin.json"}, adminOnly)
+		assert.Equal(t, setDeployEnv, got)
+		assert.Empty(t, msg)
+	})
+
 	three := branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
 		{Branch: "admin", Env: "admin"}, {Branch: "security", Env: "sec"}, {Branch: "develop", Env: "dev"}, {Branch: "main"},
 	}}
@@ -2230,6 +2237,7 @@ func Test_wantSet(t *testing.T) {
 		"1つのデプロイブランチなら deploy-env:<env>":   {[]string{"r/develop.json"}, "deploy-env:dev", ""},
 		"同じ ruleset が2度名指しても1つ":            {[]string{"r/develop.json", "r/develop.json"}, "deploy-env:dev", ""},
 		"線の ruleset なら gate":               {[]string{"r/release.json"}, setGate, ""},
+		"線の ruleset の両方なら gate":            {[]string{"r/release.json", "r/hotfix.json"}, setGate, ""},
 		"すべてでも1つでもなければ表せない":                {[]string{"r/admin.json", "r/develop.json"}, "", "を required とするデプロイブランチ [admin, develop] は、env を持つデプロイブランチのすべてでも1つでもなく、印の集合で表せません"},
 		"env を持たないデプロイブランチは表せない":           {[]string{"r/main.json"}, "", "を required とする ruleset main.json の名前が、線の役割 [release, hotfix] にも branches.json の env を持つデプロイブランチにもありません"},
 		"宣言に無いブランチは表せない":                   {[]string{"r/gone.json"}, "", "を required とする ruleset gone.json の名前が、線の役割 [release, hotfix] にも branches.json の env を持つデプロイブランチにもありません"},

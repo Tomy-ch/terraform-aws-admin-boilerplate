@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -99,7 +100,10 @@ func lineBranches(deploy ...branchdecl.DeployBranch) branches {
 func Test_rulesetFile(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, ".github/settings/rulesets/production.json", rulesetFile("production"))
+	t.Run("名前に .json を付けた、rulesets/ の下のパスを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, ".github/settings/rulesets/production.json", rulesetFile("production"))
+	})
 }
 
 func specsOf(decls []rulesetDecl) []rulesetSpec {
@@ -216,7 +220,7 @@ func Test_readRulesetSources(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(root, releaseFile), 0o750))
 		_, err := readRulesetSources(root, specs)
-		require.Error(t, err)
+		require.ErrorIs(t, err, syscall.EISDIR)
 		require.NotErrorIs(t, err, errMissingRuleset)
 		assert.ErrorContains(t, err, releaseFile+" の読み取り")
 	})
@@ -258,6 +262,16 @@ func Test_renderRuleset(t *testing.T) {
 		got, err := renderRuleset(mainSpec, []byte(src))
 		require.NoError(t, err)
 		assert.Equal(t, rulesetDecl{spec: mainSpec, current: []byte(src), rendered: []byte(mainFixture)}, got)
+	})
+
+	t.Run("必須でないルールも、手で書いた形のまま残す", func(t *testing.T) {
+		t.Parallel()
+		extra := func(src string) string {
+			return mustReplace(t, src, `{"type": "deletion"},`, `{"type": "code_quality", "parameters": {"severity":"errors",  "x": [1,2]}}, {"type": "deletion"},`)
+		}
+		got, err := renderRuleset(mainSpec, []byte(extra(rulesetFixture("main", "refs/heads/old", false, "other"))))
+		require.NoError(t, err)
+		assert.Equal(t, extra(mainFixture), string(got.rendered))
 	})
 
 	t.Run("required の一覧が空でも、1行の配列でも組み直す", func(t *testing.T) {
@@ -424,7 +438,10 @@ func Test_deployContexts(t *testing.T) {
 func Test_statusChecks(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, []statusCheck{{Context: "b", IntegrationID: githubActionsAppID}, {Context: "a", IntegrationID: githubActionsAppID}}, statusChecks([]string{"b", "a"}))
+	t.Run("与えた順に、どれも GitHub Actions の報告に限る", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []statusCheck{{Context: "b", IntegrationID: 15368}, {Context: "a", IntegrationID: 15368}}, statusChecks([]string{"b", "a"}))
+	})
 }
 
 func Test_checkStaleRulesets(t *testing.T) {

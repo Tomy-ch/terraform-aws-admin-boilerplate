@@ -85,15 +85,17 @@ func Test_deleteRuleset(t *testing.T) {
 		wantErr error
 		message string
 	}{
-		"名前に当たるものが0件":                         {list(liveRulesetList), errRulesetMissing, "old"},
-		"名前に当たるものが2件":                         {list(liveRulesetList + old + `, {"id": 43, "name": "old", "source_type": "Repository"}`), errAmbiguousRuleset, "old"},
-		"source_type の無い要素が在る":                {list(liveRulesetList + `, {"id": 42, "name": "old"}`), errUnexpectedResponse, ""},
-		"宣言の ruleset が1つ実在しない":                {list(`{"id": 7, "name": "release", "source_type": "Repository"}, {"id": 8, "name": "hotfix", "source_type": "Repository"}` + old), errNotReplaced, "ruleset main: 宣言の ruleset が実在しません"},
-		"宣言の ruleset がどれも実在しない":               {list(`{"id": 42, "name": "old", "source_type": "Repository"}`), errNotReplaced, "ruleset release: 宣言の ruleset が実在しません"},
-		"宣言の ruleset が2件在る":                   {list(liveRulesetList + old + `, {"id": 10, "name": "hotfix", "source_type": "Repository"}`), errAmbiguousRuleset, "hotfix"},
-		"宣言の ruleset の規則が足りない":                {body("9", strings.Replace(mainFixture, `{"type": "deletion"},`, ``, 1)), errNotReplaced, "ruleset main: ルール deletion が実在しません"},
-		"宣言の ruleset が無効":                     {body("8", strings.Replace(hotfixFixture, `"enforcement": "active"`, `"enforcement": "disabled"`, 1)), errNotReplaced, "ruleset hotfix: enforcement"},
-		"宣言の ruleset の bypass_actors を観測できない": {body("7", strings.Replace(releaseFixture, ",\n  \"bypass_actors\": []", "", 1)), errNotReplaced, "ruleset release の bypass_actors"},
+		"名前に当たるものが0件":                          {list(liveRulesetList), errRulesetMissing, "old"},
+		"名前に当たるものが2件":                          {list(liveRulesetList + old + `, {"id": 43, "name": "old", "source_type": "Repository"}`), errAmbiguousRuleset, "old"},
+		"source_type の無い要素が在る":                 {list(liveRulesetList + `, {"id": 42, "name": "old"}`), errUnexpectedResponse, ""},
+		"宣言の ruleset が1つ実在しない":                 {list(`{"id": 7, "name": "release", "source_type": "Repository"}, {"id": 8, "name": "hotfix", "source_type": "Repository"}` + old), errNotReplaced, "ruleset main: 宣言の ruleset が実在しません"},
+		"宣言の ruleset がどれも実在しない":                {list(`{"id": 42, "name": "old", "source_type": "Repository"}`), errNotReplaced, "ruleset release: 宣言の ruleset が実在しません"},
+		"宣言の ruleset が2件在る":                    {list(liveRulesetList + old + `, {"id": 10, "name": "hotfix", "source_type": "Repository"}`), errAmbiguousRuleset, "hotfix"},
+		"宣言の ruleset の規則が足りない":                 {body("9", strings.Replace(mainFixture, `{"type": "deletion"},`, ``, 1)), errNotReplaced, "ruleset main: ルール deletion が実在しません"},
+		"宣言の ruleset が無効":                      {body("8", strings.Replace(hotfixFixture, `"enforcement": "active"`, `"enforcement": "disabled"`, 1)), errNotReplaced, "ruleset hotfix: enforcement"},
+		"宣言の ruleset の対象が違う":                   {body("8", strings.Replace(hotfixFixture, "refs/heads/hotfix/**/*", "refs/heads/x", 1)), errNotReplaced, "ruleset hotfix: conditions"},
+		"宣言の ruleset の required の context が違う": {body("9", strings.Replace(mainFixture, `"context": "line-gate"`, `"context": "other"`, 1)), errNotReplaced, "実態に無い context: line-gate"},
+		"宣言の ruleset の bypass_actors を観測できない":  {body("7", strings.Replace(releaseFixture, ",\n  \"bypass_actors\": []", "", 1)), errNotReplaced, "ruleset release の bypass_actors"},
 		"宣言の ruleset の本体を読めない": {func(t *testing.T, routes map[string]fakeResponse) {
 			t.Helper()
 			routes["GET /repos/o/r/rulesets/9"] = fakeResponse{status: http.StatusForbidden, body: "x"}
@@ -139,5 +141,41 @@ func Test_deleteRuleset(t *testing.T) {
 		var out bytes.Buffer
 		require.ErrorIs(t, deleteRuleset(context.Background(), writeRepo(t, releaseFixture), c, repo, "old", &out), errHTTP)
 		assert.Empty(t, out.String())
+	})
+}
+
+func Test_checkReplaced(t *testing.T) {
+	t.Parallel()
+
+	ids := map[string][]int64{"release": {7}, "hotfix": {8}, "main": {9}}
+	declared := func(t *testing.T) []desiredRuleset {
+		t.Helper()
+		want, err := loadDesired(writeRepo(t, releaseFixture))
+		require.NoError(t, err)
+		return want.Rulesets
+	}
+
+	t.Run("宣言の ruleset がどれも宣言どおりなら通る", func(t *testing.T) {
+		t.Parallel()
+		_, c := newFakeGitHub(t, deleteRoutes(t))
+		require.NoError(t, checkReplaced(context.Background(), c, repo, declared(t), ids))
+	})
+
+	t.Run("宣言の ruleset が0件なら、代わりを1件も確かめられないので errNoRulesets", func(t *testing.T) {
+		t.Parallel()
+		_, c := newFakeGitHub(t, map[string]fakeResponse{})
+		require.ErrorIs(t, checkReplaced(context.Background(), c, repo, nil, ids), errNoRulesets)
+	})
+
+	t.Run("承認者数の例外が在っても、同じ ruleset のほかのずれで失敗する", func(t *testing.T) {
+		t.Parallel()
+		src := mustReplace(t, mainFixture, `"required_approving_review_count": 1`, `"required_approving_review_count": 0`)
+		src = mustReplace(t, src, `"required_review_thread_resolution": true`, `"required_review_thread_resolution": false`)
+		routes := deleteRoutes(t)
+		routes["GET /repos/o/r/rulesets/9"] = ok(liveBody(t, src, 9))
+		_, c := newFakeGitHub(t, routes)
+		err := checkReplaced(context.Background(), c, repo, declared(t), ids)
+		require.ErrorIs(t, err, errNotReplaced)
+		assert.ErrorContains(t, err, "ruleset main: ルール pull_request")
 	})
 }

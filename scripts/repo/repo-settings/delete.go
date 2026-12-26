@@ -59,6 +59,9 @@ func deleteRuleset(ctx context.Context, root string, c githubClient, repo, name 
 // 違いが無いことを確かめます。観測できない欄（書き込み権限の無い読み取りには返らない bypass_actors）があるときも
 // 失敗します。
 func checkReplaced(ctx context.Context, c githubClient, repo string, want []desiredRuleset, ids map[string][]int64) error {
+	if len(want) == 0 {
+		return errNoRulesets
+	}
 	names := make([]string, 0, len(want))
 	for _, r := range want {
 		names = append(names, r.Name)

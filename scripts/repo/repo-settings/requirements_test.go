@@ -21,8 +21,21 @@ var requirementEnvs = []branchdecl.DeployBranch{
 	{Branch: "production", Env: "prd"}, {Branch: "staging", Env: "stg"}, {Branch: "develop", Env: "dev"},
 }
 
+// requirementSpecs は、requirementEnvs が求める8つ。[rulesetSpecs] が対象や context を落としたときに、確かめる相手まで
+// 一緒に縮まないよう、組み立てずに書く。
+var requirementSpecs = []rulesetSpec{
+	{path: ".github/settings/rulesets/release.json", name: "release", role: "line", include: "refs/heads/release/**/*", contexts: []string{"ci-gate"}},
+	{path: ".github/settings/rulesets/hotfix.json", name: "hotfix", role: "line", include: "refs/heads/hotfix/**/*", contexts: []string{"ci-gate"}},
+	{path: ".github/settings/rulesets/admin.json", name: "admin", role: "deploy", include: "refs/heads/admin", contexts: []string{"deploy-source-check-admin", "plan-admin-identity", "plan-admin-workload", "line-gate"}},
+	{path: ".github/settings/rulesets/security.json", name: "security", role: "deploy", include: "refs/heads/security", contexts: []string{"deploy-source-check-security", "plan-security-identity", "plan-security-workload", "line-gate"}},
+	{path: ".github/settings/rulesets/log-archive.json", name: "log-archive", role: "deploy", include: "refs/heads/log-archive", contexts: []string{"deploy-source-check-log-archive", "plan-log-archive-identity", "plan-log-archive-workload", "line-gate"}},
+	{path: ".github/settings/rulesets/production.json", name: "production", role: "deploy", include: "refs/heads/production", contexts: []string{"deploy-source-check-prd", "plan-prd-identity", "plan-prd-workload", "line-gate"}},
+	{path: ".github/settings/rulesets/staging.json", name: "staging", role: "deploy", include: "refs/heads/staging", contexts: []string{"deploy-source-check-stg", "plan-stg-identity", "plan-stg-workload", "line-gate"}},
+	{path: ".github/settings/rulesets/develop.json", name: "develop", role: "deploy", include: "refs/heads/develop", contexts: []string{"deploy-source-check-dev", "plan-dev-identity", "plan-dev-workload", "line-gate"}},
+}
+
 // writeRequirementRepo は、requirementEnvs のどの env も plan を2つ持つ checks.json と、生成どおりの8つの ruleset を建てます。
-func writeRequirementRepo(t *testing.T) (string, branches, []rulesetSpec) {
+func writeRequirementRepo(t *testing.T) (string, branches) {
 	t.Helper()
 	root := t.TempDir()
 	list := make([]map[string]any, 0, len(requirementEnvs))
@@ -35,16 +48,10 @@ func writeRequirementRepo(t *testing.T) (string, branches, []rulesetSpec) {
 	src, err := json.Marshal(map[string]any{"checks": list})
 	require.NoError(t, err)
 	writeFile(t, root, checksdecl.File, string(src))
-	checks, err := checksdecl.Parse(src)
-	require.NoError(t, err)
-	b := lineBranches(requirementEnvs...)
-	specs, err := rulesetSpecs(b, checks)
-	require.NoError(t, err)
-	require.Len(t, specs, 8)
-	for _, s := range specs {
+	for _, s := range requirementSpecs {
 		writeFile(t, root, s.path, rulesetFixture(s.name, s.include, s.role == roleLine, s.contexts...))
 	}
-	return root, b, specs
+	return root, lineBranches(requirementEnvs...)
 }
 
 // checkDeclared は、make repo-settings-check が ruleset の宣言について見る2つ —— 検証と、生成する区間のずれ —— を当てます。
@@ -72,7 +79,7 @@ func Test_rulesetRequirements(t *testing.T) {
 
 	t.Run("8つとも揃っていれば通る", func(t *testing.T) {
 		t.Parallel()
-		root, b, _ := writeRequirementRepo(t)
+		root, b := writeRequirementRepo(t)
 		require.NoError(t, checkDeclared(root, b))
 	})
 
@@ -100,6 +107,9 @@ func Test_rulesetRequirements(t *testing.T) {
 		{"exclude を null にする", `"exclude": []`, `"exclude": null`, errRulesetPolicy},
 		{"exclude を配列でなくする", `"exclude": []`, `"exclude": ""`, errRulesetPolicy},
 		{"作成時の扱いを省く", `"do_not_enforce_on_create"`, `"other"`, errRulesetPolicy},
+		{"緩めた値を、大文字小文字の違うキーで隠す", `"enforcement": "active"`, `"enforcement": "disabled", "Enforcement": "active"`, errRegion},
+		{"required の一覧のキーを大文字にする", `"required_status_checks": [`, `"REQUIRED_STATUS_CHECKS": [`, errRegion},
+		{"required の一覧を別のルールへ移す", `"require_code_owner_review": true,`, `"require_code_owner_review": true, "required_status_checks": [],`, errRegion},
 		{"対象を変える", `"refs/heads/`, `"refs/heads/x`, errRulesetDrift},
 		{"報告元の限定を1つ外す", ",\n            \"integration_id\": 15368", ``, errRulesetDrift},
 		{"報告元を1つ変える", `"integration_id": 15368`, `"integration_id": 1`, errRulesetDrift},
@@ -113,12 +123,12 @@ func Test_rulesetRequirements(t *testing.T) {
 		},
 	}
 
-	_, _, all := writeRequirementRepo(t)
+	all := requirementSpecs
 	for i, s := range all {
 		fails := func(name string, wantErr error, mutate func(t *testing.T, root, src string)) {
 			t.Run(s.name+" から"+name+"と落ちる", func(t *testing.T) {
 				t.Parallel()
-				root, b, _ := writeRequirementRepo(t)
+				root, b := writeRequirementRepo(t)
 				src, err := os.ReadFile(filepath.Join(root, s.path))
 				require.NoError(t, err)
 				mutate(t, root, string(src))
@@ -164,7 +174,7 @@ func Test_rulesetRequirements(t *testing.T) {
 
 	t.Run("デプロイブランチを足して ruleset を足さなければ落ちる", func(t *testing.T) {
 		t.Parallel()
-		root, b, _ := writeRequirementRepo(t)
+		root, b := writeRequirementRepo(t)
 		b.Deploy = append(slices.Clone(b.Deploy), branchdecl.DeployBranch{Branch: "sandbox", Env: "sbx"})
 		err := checkDeclared(root, b)
 		require.ErrorIs(t, err, errMissingRuleset)

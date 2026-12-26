@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -70,6 +71,15 @@ func Test_locateRegion(t *testing.T) {
 		})
 	}
 
+	for _, key := range []string{"Enforcement", "enforcemenT", "bypaſs_actors", "x-y"} {
+		t.Run("字面の違うキー "+key+" は、区間の外に在っても名指して失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := locateRegion([]byte(`{"`+key+`": 1, "conditions": {"ref_name": {"include": ["a"]}}}`), includePath)
+			require.ErrorIs(t, err, errRegion)
+			assert.ErrorContains(t, err, `"`+key+`"`)
+		})
+	}
+
 	t.Run("required の一覧を持つルールが2件あれば失敗する", func(t *testing.T) {
 		t.Parallel()
 		rule := `{"type": "required_status_checks", "parameters": {"required_status_checks": []}}`
@@ -79,12 +89,130 @@ func Test_locateRegion(t *testing.T) {
 	})
 }
 
+func newWalker(src string, target ...string) *regionWalker {
+	return &regionWalker{dec: json.NewDecoder(strings.NewReader(src)), src: []byte(src), target: target}
+}
+
+func Test_regionWalker_token(t *testing.T) {
+	t.Parallel()
+
+	t.Run("次のトークンを返す", func(t *testing.T) {
+		t.Parallel()
+		tok, err := newWalker(`["a"]`).token()
+		require.NoError(t, err)
+		assert.Equal(t, json.Delim('['), tok)
+	})
+
+	for name, src := range map[string]string{"入力が尽きていれば": ``, "不正な文字なら": `x`} {
+		t.Run(name+"errRegion", func(t *testing.T) {
+			t.Parallel()
+			_, err := newWalker(src).token()
+			require.ErrorIs(t, err, errRegion)
+		})
+	}
+}
+
+func Test_regionWalker_walkValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("path が target の配列なら範囲を集める", func(t *testing.T) {
+		t.Parallel()
+		w := newWalker(`[1]`, "a")
+		require.NoError(t, w.walkValue([]string{"a"}))
+		assert.Equal(t, []regionSpan{{start: 0, end: 3}}, w.spans)
+	})
+
+	t.Run("path が target でなければ、読むだけで集めない", func(t *testing.T) {
+		t.Parallel()
+		w := newWalker(`[1]`, "a")
+		require.NoError(t, w.walkValue([]string{"b"}))
+		assert.Empty(t, w.spans)
+		assert.False(t, w.dec.More())
+	})
+
+	for name, src := range map[string]string{"target が配列でなければ": `{}`, "target の配列が閉じていなければ": `[1`} {
+		t.Run(name+"集めずに errRegion", func(t *testing.T) {
+			t.Parallel()
+			w := newWalker(src, "a")
+			require.ErrorIs(t, w.walkValue([]string{"a"}), errRegion)
+			assert.Empty(t, w.spans)
+		})
+	}
+}
+
+func Test_regionWalker_walkObject(t *testing.T) {
+	t.Parallel()
+
+	walk := func(t *testing.T, src string) (*regionWalker, error) {
+		t.Helper()
+		w := newWalker(src, "a", "b")
+		_, err := w.token()
+		require.NoError(t, err)
+		return w, w.walkObject([]string{"a"})
+	}
+
+	t.Run("キーを path に足して値を読む", func(t *testing.T) {
+		t.Parallel()
+		w, err := walk(t, `{"x": 1, "b": []}`)
+		require.NoError(t, err)
+		assert.Equal(t, []regionSpan{{start: 14, end: 16}}, w.spans)
+	})
+
+	for name, src := range map[string]string{
+		"区間の後でキーが重複すれば": `{"b": [], "x": 1, "x": 2}`,
+		"区間の後に不正な値が在れば": `{"b": [], "x": y}`,
+		"字面の違うキーが在れば":   `{"b": [], "X": 1}`,
+		"キーの途中で入力が尽きれば": `{"b": [], "x`,
+	} {
+		t.Run(name+" errRegion", func(t *testing.T) {
+			t.Parallel()
+			_, err := walk(t, src)
+			require.ErrorIs(t, err, errRegion)
+		})
+	}
+}
+
+func Test_regionWalker_walkArray(t *testing.T) {
+	t.Parallel()
+
+	walk := func(t *testing.T, src string) (*regionWalker, error) {
+		t.Helper()
+		w := newWalker(src, "a", arrayElement, "b")
+		_, err := w.token()
+		require.NoError(t, err)
+		return w, w.walkArray([]string{"a"})
+	}
+
+	t.Run("どの要素も同じ path として読む", func(t *testing.T) {
+		t.Parallel()
+		w, err := walk(t, `[{"b": []}, 1, {"b": []}]`)
+		require.NoError(t, err)
+		assert.Equal(t, []regionSpan{{start: 7, end: 9}, {start: 21, end: 23}}, w.spans)
+	})
+
+	for name, src := range map[string]string{"区間の後の要素が不正なら": `[{"b": []}, x]`, "要素の途中で入力が尽きれば": `[{"b": []}, {"b"`} {
+		t.Run(name+" errRegion", func(t *testing.T) {
+			t.Parallel()
+			_, err := walk(t, src)
+			require.ErrorIs(t, err, errRegion)
+		})
+	}
+}
+
 func Test_lineIndent(t *testing.T) {
 	t.Parallel()
 
 	src := []byte("{\n \t\"a\": 1}")
-	assert.Equal(t, " \t", lineIndent(src, len(src)-3))
-	assert.Empty(t, lineIndent(src, 1))
+
+	t.Run("行の頭の空白とタブを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, " \t", lineIndent(src, len(src)-3))
+	})
+
+	t.Run("字下げの無い先頭の行なら空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, lineIndent(src, 1))
+	})
 }
 
 func Test_renderRegion(t *testing.T) {
@@ -139,6 +267,7 @@ func Test_verifyRegions(t *testing.T) {
 		checks  []statusCheck
 		want    string
 	}{
+		"対象の先頭が同じでも件数が違えば": {mainFixture, []string{"refs/heads/main", "refs/heads/x"}, checks, "書き換えた include"},
 		"対象が違えば":                   {mainFixture, []string{"refs/heads/new"}, checks, "書き換えた include"},
 		"required の件数が違えば":         {mainFixture, include, checks[:3], "書き換えた required"},
 		"required の順が違えば":          {mainFixture, include, []statusCheck{checks[1], checks[0], checks[2], checks[3]}, "書き換えた required"},
