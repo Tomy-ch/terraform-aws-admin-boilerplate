@@ -6,7 +6,6 @@ Holds agent-independent declarations that agent tools read. They are not placed 
 
 | Path | Contents |
 | --- | --- |
-| `cluster/core.toml` | Declaration of the SHA-256 of each common body of the cluster skills, which several repositories hold verbatim (checked by `make skill-lint`) |
 | `doc-pair/doc-pair.toml` | Declaration of exemptions and grace periods for untranslated documents for the canonical / translation pairs of Markdown (read by `make doc-pair-lint`) |
 | `doc-router/routes.conf` | Table that maps an edited path to the documents that govern that change |
 

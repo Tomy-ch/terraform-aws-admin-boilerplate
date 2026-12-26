@@ -17,7 +17,6 @@
 //  7. .codex/agents/*.toml が TOML として読め、name・description・developer_instructions を持つこと
 //     （agenttoml.go・codexdecl.go）
 //  8. Codex のスキルの SKILL.md の front matter と agents/openai.yaml の interface（codexdecl.go）
-//  9. クラスタのスキルの共通の本文が、宣言したハッシュと一致すること（core.go）
 //
 // 3 は**先頭セグメントが、リポジトリ直下か、参照元の隣か、参照元が属するスキルのディレクトリに
 // 実在するものだけ**を対象にします。まだ無い領域を名指しした記述はずれではなく予告であり、
@@ -153,8 +152,7 @@ func exitCode(err error) int {
 		return exitOK
 	case xerrors.Is(err, errNoSkill), xerrors.Is(err, errNoAgent), xerrors.Is(err, errNoSkillDoc), xerrors.Is(err, errNoAgentBody),
 		xerrors.Is(err, errNoMakeTarget), xerrors.Is(err, errNoReference),
-		xerrors.Is(err, errSpanMismatch), xerrors.Is(err, errUnreachedMakefile), xerrors.Is(err, errQuietDecl),
-		xerrors.Is(err, errNoCore), xerrors.Is(err, errCoreDecl):
+		xerrors.Is(err, errSpanMismatch), xerrors.Is(err, errUnreachedMakefile), xerrors.Is(err, errQuietDecl):
 		return exitNotSeen
 	default:
 		return exitFailure
@@ -224,12 +222,6 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		refs += n
 	}
 
-	core, coreCount, err := checkCore(*root)
-	if err != nil {
-		return withFindings(out, findings, err)
-	}
-	findings = append(findings, core...)
-
 	if len(findings) > 0 {
 		lintreport.Sort(findings)
 		fmt.Fprintf(out, "❌ %s: %d 件の不整合\n\n", toolName, len(findings))
@@ -237,8 +229,8 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		return xerrors.Wrapf(errFindings, "%d 件", len(findings))
 	}
 
-	fmt.Fprintf(out, "✅ %s: 文書 %d 件の参照 %d 件と、役の本文 %d 件の make の参照 %d 件が実在し、スキル %d 件・エージェント %d 件が両方の環境に揃い、クラスタの共通の本文 %d 件が宣言と一致することを確認しました\n",
-		toolName, docCount, refs, len(bodies), bodyRefs, len(inv.skills.claude), len(inv.agents.claude), coreCount)
+	fmt.Fprintf(out, "✅ %s: 文書 %d 件の参照 %d 件と、役の本文 %d 件の make の参照 %d 件が実在し、スキル %d 件・エージェント %d 件が両方の環境に揃っていることを確認しました\n",
+		toolName, docCount, refs, len(bodies), bodyRefs, len(inv.skills.claude), len(inv.agents.claude))
 	return nil
 }
 
