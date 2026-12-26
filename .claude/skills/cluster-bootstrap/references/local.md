@@ -10,7 +10,7 @@ themselves stay with the documents that own them; this file only says which comm
 | Abbreviation in window names | `tabp` |
 | Command that returns the live release line | `make -s base-branch`. If it prints nothing, suspect the fetch. GitHub's default branch can lag behind |
 | Protected branch patterns | `.github/settings/branches.json` |
-| Rulesets | `.github/settings/rulesets/common.json`: the merge method is merge only; a push dismisses approvals. A PR that changes a path with a code owner (`.github/CODEOWNERS`), such as a Dependabot PR on a pin file, can wait for that approval, which the owner gives; see on each PR whether it does. `.github/settings/rulesets/lines.json`: a release line does not require an up-to-date branch |
+| Rulesets | Every ruleset under `.github/settings/rulesets/`: the merge method is merge only; a push dismisses approvals. A PR that changes a path with a code owner (`.github/CODEOWNERS`), such as a Dependabot PR on a pin file, can wait for that approval, which the owner gives; see on each PR whether it does. None of them requires an up-to-date branch |
 | Commit message check | `commitlint.config.js` |
 
 ## AGENTS.md sections

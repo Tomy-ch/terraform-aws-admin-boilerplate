@@ -75,8 +75,8 @@ git diff --name-only --diff-filter=U
 | 生成された行 | `.github/workflows/*.yaml` の `runs-on:` | 行を選ばない。正本は `.github/runners-pin.toml`。そちらを先に解決し、`make ai-pin-runners-apply`。**マーカを持たないので手書きと見分けが付かない** —— 衝突しなくても、片側が workflow を足していればずれる |
 | 版の写し | `scripts/go.mod` の `go` 行、`docker/tools/Dockerfile` の `FROM` タグ | 正本は `mise.toml`。そちらを先に解決し、`make ai-versions-apply` |
 | 依存の lockfile | `scripts/go.sum` | 行を選ばない。`go -C scripts mod tidy` |
-| 保護設定 | `.github/settings/checks.json`、`.github/settings/rulesets/common.json`・`lines.json` | **和集合にしない。** 片方が required から外した検査を、機械的な和集合は黙って戻す。宣言の意図を人へ返す |
-| 生成した ruleset | `.github/settings/rulesets/deploy-*.json` と、`common.json`・`lines.json` の include の区間 | 行を選ばない。`branches.json`・`checks.json` を先に解決し、`make ai-repo-settings-apply` |
+| 保護設定 | `.github/settings/checks.json` と、`.github/settings/rulesets/*.json` の手で書く部分 | **和集合にしない。** 片方が required から外した検査を、機械的な和集合は黙って戻す。宣言の意図を人へ返す |
+| ruleset の生成する区間 | `.github/settings/rulesets/*.json` の include と、required の context の一覧（`required_status_checks`） | 行を選ばない。`branches.json`・`checks.json` を先に解決し、`make ai-repo-settings-apply` |
 | 追記専用の索引 | `docs/adr/README.md` の表、`usecases/<use-case>/docs/adr/README.md` の表 | 両側のエントリの和集合 —— **ただし同じ scope の中で同じ番号が両側に現れたら 手順 5 へ渡す** |
 | ADR の本文 | `docs/adr/*.md` | **両側が同じ ADR を変えている。** どちらを採るかは決定の変更であり停止点なので（ADR-0001 決定2・3）、人へ返す。`Status` の競合（`Superseded by` の宛先・`Deprecated`）は、どちらの後継を採るかの判断として返す。本文の競合は、決定2 が定める変更の形に照らし、決定の変更どうしの衝突か immutable の違反かを添えて返す |
 | provider の版の宣言 | `providers/providers.toml` | **機械的でない。** どちらの版を採るかは provider の更新の決定なので、人へ返す |
