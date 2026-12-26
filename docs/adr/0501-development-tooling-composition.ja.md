@@ -195,7 +195,7 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
 
 24. Infracost はコスト差分の可視化に用い、deployment 拒否の絶対条件としない。意図しない高コスト resource の検出とレビュー支援として扱う。
 25. terraform-docs が生成するドキュメントは、本リポジトリの品質保証機構ではない。生成可能なドキュメントを手作業で重複管理しない。
-26. ローカルの git hook は fast feedback のために置き、CI の代替としない。強制は CI が持つ（ADR-0601）。
+26. ローカルの git hook に置く検査は、push の後に見つけても遅いものに限る。秘密の混入とその走査の抑止を広げる変更、直すのに履歴の書き換えが要る commit message、CI が落とす前に動き始める workflow（固定していない action、通信先を制限していない job、権限と token の渡し先の広がり）である。ほかの検査は hook に置かない。hook は CI の代替としない。強制は CI が持つ（ADR-0601）。
 27. 複雑な expression を推測だけで実装しない。`terraform console` で評価する。
 
 ### 変更時の必須実行
